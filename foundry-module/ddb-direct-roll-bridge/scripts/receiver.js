@@ -592,6 +592,12 @@
     for (const term of data.terms) {
       if (term.class === "D20Die" || term.faces === 20) {
         const count = Number(term.number || 1);
+        term.options = {
+          ...term.options,
+          criticalSuccess: rollOptions.criticalSuccess,
+          criticalFailure: rollOptions.criticalFailure,
+          ...(Number.isFinite(rollOptions.target) ? { target: rollOptions.target } : {})
+        };
         term.results = result.values.slice(offset, offset + count).map(value => {
           const face = Number(value);
           let active = true;
@@ -638,9 +644,17 @@
         }
       : { ability: resolvedAbility, skill: skill || null, tool: null, type: "ability" };
     const messageData = {
-      speaker: saveRequest
-        ? ChatMessage.getSpeaker({ actor, token: saveRequest.token })
-        : ChatMessage.getSpeaker({ actor }),
+      speaker: (() => {
+        const speaker = saveRequest
+          ? ChatMessage.getSpeaker({ actor, token: saveRequest.token })
+          : ChatMessage.getSpeaker({ actor });
+        if (saveRequest) {
+          speaker.scene = saveRequest.token.document?.parent?.id ||
+            saveRequest.token.parent?.id || speaker.scene || null;
+          speaker.token = saveRequest.token.id || saveRequest.token.document?.id || speaker.token;
+        }
+        return speaker;
+      })(),
       flavor: `${action} - ${kind === "save" ? "Saving Throw" : "Ability Check"}`,
       type: kind,
       system,
