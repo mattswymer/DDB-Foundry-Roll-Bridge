@@ -14,7 +14,7 @@ function createHarness({ actor, targets = [], messages = [], combatants = [] }) 
       this.formula = formula;
       this.data = data;
       this.options = options;
-      this.terms = [...formula.matchAll(/(\\d*)d(\\d+)/gi)].map(match => ({
+      this.terms = [...formula.matchAll(/(\d*)d(\d+)/gi)].map(match => ({
         class: 'Die', number: Number(match[1] || 1), faces: Number(match[2]),
         results: [], evaluated: false
       }));
