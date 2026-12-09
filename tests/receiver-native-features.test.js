@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
-function createHarness({ actor, targets = [], messages = [], combatants = [] }) {
+function createHarness({ actor, targets = [], messages = [], combatants = [], sceneTokens = [] }) {
   const listeners = new Map();
   const chatMessages = [...messages];
   let ready;
@@ -94,6 +94,17 @@ function createHarness({ actor, targets = [], messages = [], combatants = [] }) 
             return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
           }
         };
+      },
+      querySelector(selector) {
+        const match = selector.match(/\\[data-message-id="([^"]+)"\\]/);
+        const message = match && chatMessages.find(entry => entry.id === match[1]);
+        if (!message) return null;
+        return {
+          querySelectorAll(query) {
+            if (query !== 'recorded-targets .target-entries li.active[data-uuid]') return [];
+            return (message.recordedTargetTokenUuids || []).map(uuid => ({ dataset: { uuid } }));
+          }
+        };
       }
     },
     CustomEvent: class { constructor(type, options = {}) { this.type = type; this.detail = options.detail; } },
@@ -102,6 +113,12 @@ function createHarness({ actor, targets = [], messages = [], combatants = [] }) 
       modules: { get: () => ({ version: '1.1.2' }) },
       user: { isGM: true, targets: new Set(targets) },
       messages: messagesCollection,
+      scenes: {
+        get(sceneId) {
+          if (sceneId !== 'scene-1') return null;
+          return { tokens: { get(tokenId) { return sceneTokens.find(token => token.id === tokenId) || null; } } };
+        }
+      },
       actors: {
         get(id) { return actors.find(entry => entry.id === id) || null; },
         filter(callback) { return actors.filter(callback); }
@@ -175,9 +192,10 @@ test('D&D Beyond save matches one targeted Foundry save request and carries its 
       activity: { id: 'activity-save', name: 'Bone Maul', type: 'save' },
       item: { id: 'item-bone-maul', name: 'Bone Maul', type: 'feat' },
       buttons: [{ action: 'rollSave', dataset: { dc: 22, ability: 'str' } }]
-    }
+    },
+    recordedTargetTokenUuids: ['Scene.scene-1.Token.target-token']
   };
-  const h = createHarness({ actor, targets: [token], messages: [origin] });
+  const h = createHarness({ actor, messages: [origin], sceneTokens: [token] });
   await h.send(d20Event({ rollId: 'save-roll-1', action: 'str', rollType: 'save', total: 16 }));
 
   const save = h.chatMessages.find(message => message.flags?.['ddb-direct-roll-bridge']?.ddbRollId === 'save-roll-1');
@@ -201,9 +219,14 @@ test('ambiguous or untargeted save requests remain standalone rather than receiv
       activity: { id: `activity-${id}`, type: 'save' },
       item: { id: `item-${id}` },
       buttons: [{ action: 'rollSave', dataset: { dc: 22, ability: 'str' } }]
-    }
+    },
+    recordedTargetTokenUuids: ['Scene.scene-1.Token.target-token']
   });
-  const h = createHarness({ actor, targets: [{ id: 'target-token', actor }], messages: [request('one'), request('two')] });
+  const h = createHarness({
+    actor,
+    messages: [request('one'), request('two')],
+    sceneTokens: [{ id: 'target-token', actor }]
+  });
   await h.send(d20Event({ rollId: 'save-roll-ambiguous', action: 'str', rollType: 'save' }));
 
   const save = h.chatMessages.find(message => message.flags?.['ddb-direct-roll-bridge']?.ddbRollId === 'save-roll-ambiguous');
