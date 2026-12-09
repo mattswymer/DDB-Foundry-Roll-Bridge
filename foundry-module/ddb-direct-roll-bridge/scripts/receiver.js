@@ -321,10 +321,37 @@
   function activityMatchesDamageRolls(activity, sources) {
     const parts = activity.damage?.parts || [];
     if (!parts.length || !Array.isArray(sources) || sources.length !== parts.length) return false;
-    const eventSignatures = sources.map(source => getDiceSignature(source?.diceNotation?.set));
-    const activitySignatures = parts.map(getDamagePartSignature);
+
+    const eventSets = sources.map(source => source?.diceNotation?.set);
+    const eventSignatures = eventSets.map(sets => {
+      if (!Array.isArray(sets) || sets.length !== 1) return null;
+      const set = sets[0];
+      const count = Number(set.count || set.dice?.length || 0);
+      const faces = Number(String(set.dieType || "").replace(/^d/i, ""));
+      if (!Number.isInteger(count) || count < 1 || !Number.isInteger(faces) || faces < 2) return null;
+      return { count, faces };
+    });
+    const activitySignatures = parts.map(part => {
+      const signature = getDamagePartSignature(part);
+      const match = String(signature || "").match(/^(\d+)d(\d+)$/i);
+      return match ? { count: Number(match[1]), faces: Number(match[2]) } : null;
+    });
+
     if (eventSignatures.some(signature => !signature) || activitySignatures.some(signature => !signature)) return false;
-    return eventSignatures.sort().join("|") === activitySignatures.sort().join("|");
+
+    // D&D Beyond reports the full upcast dice count, while legacy Foundry
+    // activities retain the spell's base dice count. Match die size and
+    // require at least the configured number of dice.
+    const unmatched = [...eventSignatures];
+    for (const activitySignature of activitySignatures) {
+      const index = unmatched.findIndex(eventSignature =>
+        eventSignature.faces === activitySignature.faces &&
+        eventSignature.count >= activitySignature.count
+      );
+      if (index < 0) return false;
+      unmatched.splice(index, 1);
+    }
+    return unmatched.length === 0;
   }
 
   function findAttackSource(event) {
@@ -714,23 +741,24 @@
       Array.isArray(activity.damage?.parts) && activity.damage.parts.length &&
       (item.type === "weapon" ? activity.type === "attack" : activity.type === "damage")
     );
-    // Legacy imported spells can store their damage on the only Save activity.
-    // Prefer real Damage activities whenever present (e.g. Wall of Fire); use a
-    // Save activity only when no proper damage activity exists and its dice match.
-    const usingLegacySaveActivity = item.type !== "weapon" && properActivities.length === 0;
-    const activities = usingLegacySaveActivity
+    // Legacy imported spells can store damage on a Save or Attack activity.
+    // Prefer real Damage activities whenever present; otherwise identify the
+    // legacy source by matching its configured dice to the incoming damage roll.
+    const usingLegacyActivity = item.type !== "weapon" && properActivities.length === 0;
+    const activities = usingLegacyActivity
       ? itemActivities.filter(activity =>
-          activity.type === "save" && Array.isArray(activity.damage?.parts) && activity.damage.parts.length
+          ["save", "attack"].includes(activity.type) &&
+          Array.isArray(activity.damage?.parts) && activity.damage.parts.length
         )
       : properActivities;
     let activity;
-    if (usingLegacySaveActivity) {
+    if (usingLegacyActivity) {
       const matching = activities.filter(candidate => activityMatchesDamageRolls(candidate, sources));
       if (matching.length === 1) {
         activity = matching[0];
       } else {
         throw new Error(
-          `Expected one legacy save activity matching the incoming damage dice on ${item.name}, found ${matching.length} matching activities among ${activities.length}`
+          `Expected one legacy activity matching the incoming damage dice on ${item.name}, found ${matching.length} matching activities among ${activities.length}`
         );
       }
     } else if (activities.length === 1) {
