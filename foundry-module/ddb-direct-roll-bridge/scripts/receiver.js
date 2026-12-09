@@ -516,13 +516,32 @@
       }
     }
 
-    if (candidates.length !== 1) {
-      if (candidates.length > 1) {
-        log("D&D Beyond save was not associated because multiple matching Foundry save requests are pending", {
-          actor: actor.name, ability, requests: candidates.map(candidate => candidate.message.id)
-        });
-      }
+    if (!candidates.length) return null;
+
+    // When a creature has triggered the same save more than once, the newest
+    // matching usage card is the active request. Do not let older test cards
+    // make a later, otherwise exact match ambiguous.
+    candidates.sort((a, b) =>
+      Number(b.message.timestamp || b.message._source?.timestamp || 0) -
+      Number(a.message.timestamp || a.message._source?.timestamp || 0)
+    );
+    const newestTimestamp = Number(candidates[0].message.timestamp || candidates[0].message._source?.timestamp || 0);
+    const secondTimestamp = candidates[1]
+      ? Number(candidates[1].message.timestamp || candidates[1].message._source?.timestamp || 0)
+      : null;
+    if (secondTimestamp === newestTimestamp) {
+      log("D&D Beyond save was not associated because the newest matching Foundry save requests have identical timestamps", {
+        actor: actor.name, ability, requests: candidates.filter(candidate =>
+          Number(candidate.message.timestamp || candidate.message._source?.timestamp || 0) === newestTimestamp
+        ).map(candidate => candidate.message.id)
+      });
       return null;
+    }
+    if (candidates.length > 1) {
+      log("D&D Beyond save associated with the most recent matching Foundry save request", {
+        actor: actor.name, ability, selected: candidates[0].message.id,
+        olderRequests: candidates.slice(1).map(candidate => candidate.message.id)
+      });
     }
     return candidates[0];
   }
