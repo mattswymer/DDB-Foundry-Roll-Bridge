@@ -295,6 +295,65 @@
     );
   }
 
+  function getDiceSignature(sets) {
+    if (!Array.isArray(sets) || !sets.length) return null;
+    const dice = [];
+    for (const set of sets) {
+      const count = Number(set.count || set.dice?.length || 0);
+      const faces = Number(String(set.dieType || "").replace(/^d/i, ""));
+      if (!Number.isInteger(count) || count < 1 || !Number.isInteger(faces) || faces < 2) return null;
+      dice.push(`${count}d${faces}`);
+    }
+    return dice.sort().join("+");
+  }
+
+  function getDamagePartSignature(part) {
+    if (Number(part?.number) > 0 && Number(part?.denomination) > 1) {
+      return `${Number(part.number)}d${Number(part.denomination)}`;
+    }
+    const formula = String(part?.formula || part?.custom?.formula || "");
+    const dice = [...formula.matchAll(/(\d*)d(\d+)/gi)]
+      .map(match => `${Number(match[1] || 1)}d${Number(match[2])}`)
+      .sort();
+    return dice.length ? dice.join("+") : null;
+  }
+
+  function activityMatchesDamageRolls(activity, sources) {
+    const parts = activity.damage?.parts || [];
+    if (!parts.length || !Array.isArray(sources) || sources.length !== parts.length) return false;
+
+    const eventSets = sources.map(source => source?.diceNotation?.set);
+    const eventSignatures = eventSets.map(sets => {
+      if (!Array.isArray(sets) || sets.length !== 1) return null;
+      const set = sets[0];
+      const count = Number(set.count || set.dice?.length || 0);
+      const faces = Number(String(set.dieType || "").replace(/^d/i, ""));
+      if (!Number.isInteger(count) || count < 1 || !Number.isInteger(faces) || faces < 2) return null;
+      return { count, faces };
+    });
+    const activitySignatures = parts.map(part => {
+      const signature = getDamagePartSignature(part);
+      const match = String(signature || "").match(/^(\d+)d(\d+)$/i);
+      return match ? { count: Number(match[1]), faces: Number(match[2]) } : null;
+    });
+
+    if (eventSignatures.some(signature => !signature) || activitySignatures.some(signature => !signature)) return false;
+
+    // D&D Beyond reports the full upcast dice count, while legacy Foundry
+    // activities retain the spell's base dice count. Match die size and
+    // require at least the configured number of dice.
+    const unmatched = [...eventSignatures];
+    for (const activitySignature of activitySignatures) {
+      const index = unmatched.findIndex(eventSignature =>
+        eventSignature.faces === activitySignature.faces &&
+        eventSignature.count >= activitySignature.count
+      );
+      if (index < 0) return false;
+      unmatched.splice(index, 1);
+    }
+    return unmatched.length === 0;
+  }
+
   function findAttackSource(event) {
     const data = event?.data;
     const action = String(data?.action || "").trim();
@@ -440,7 +499,81 @@
     return null;
   }
 
-  function buildNativeCheckSaveRoll(event, actor, ability) {
+  function getRecordedTargetTokens(message) {
+    const card = document.querySelector?.(`[data-message-id="${message.id}"]`);
+    if (!card) return [];
+
+    const entries = Array.from(card.querySelectorAll?.(
+      "recorded-targets .target-entries li.active[data-uuid]"
+    ) || []);
+    const uuids = entries.map(entry => String(entry.dataset?.uuid || "").trim()).filter(Boolean);
+    const tokens = [];
+
+    for (const uuid of uuids) {
+      const match = uuid.match(/^Scene\.([^.]+)\.Token\.([^.]+)$/);
+      if (!match) continue;
+      const tokenDocument = game.scenes?.get?.(match[1])?.tokens?.get?.(match[2]);
+      const token = tokenDocument?.object || tokenDocument;
+      if (token?.actor) tokens.push(token);
+    }
+
+    return tokens;
+  }
+
+  function findPendingSaveRequest(actor, ability) {
+    const now = Date.now();
+    const candidates = [];
+    for (const message of Array.from(game.messages?.contents || [])) {
+      if (message.type !== "usage" || !message.system?.activity || !message.system?.item) continue;
+      const timestamp = Number(message.timestamp || message._source?.timestamp || 0);
+      if (!timestamp || now - timestamp > 10 * 60 * 1000 || timestamp > now + 60 * 1000) continue;
+      const buttons = Array.isArray(message.system.buttons) ? message.system.buttons : [];
+      const requests = buttons.filter(button =>
+        button.action === "rollSave" &&
+        String(button.dataset?.ability || "").toLowerCase() === ability &&
+        Number.isFinite(Number(button.dataset?.dc))
+      );
+      if (requests.length !== 1) continue;
+
+      const targetTokens = getRecordedTargetTokens(message).filter(token =>
+        (token.actor?.id || token.document?.actor?.id) === actor.id
+      );
+      if (targetTokens.length === 1) {
+        candidates.push({ message, button: requests[0], token: targetTokens[0] });
+      }
+    }
+
+    if (!candidates.length) return null;
+
+    // When a creature has triggered the same save more than once, the newest
+    // matching usage card is the active request. Do not let older test cards
+    // make a later, otherwise exact match ambiguous.
+    candidates.sort((a, b) =>
+      Number(b.message.timestamp || b.message._source?.timestamp || 0) -
+      Number(a.message.timestamp || a.message._source?.timestamp || 0)
+    );
+    const newestTimestamp = Number(candidates[0].message.timestamp || candidates[0].message._source?.timestamp || 0);
+    const secondTimestamp = candidates[1]
+      ? Number(candidates[1].message.timestamp || candidates[1].message._source?.timestamp || 0)
+      : null;
+    if (secondTimestamp === newestTimestamp) {
+      log("D&D Beyond save was not associated because the newest matching Foundry save requests have identical timestamps", {
+        actor: actor.name, ability, requests: candidates.filter(candidate =>
+          Number(candidate.message.timestamp || candidate.message._source?.timestamp || 0) === newestTimestamp
+        ).map(candidate => candidate.message.id)
+      });
+      return null;
+    }
+    if (candidates.length > 1) {
+      log("D&D Beyond save associated with the most recent matching Foundry save request", {
+        actor: actor.name, ability, selected: candidates[0].message.id,
+        olderRequests: candidates.slice(1).map(candidate => candidate.message.id)
+      });
+    }
+    return candidates[0];
+  }
+
+  function buildNativeCheckSaveRoll(event, actor, ability, saveRequest = null) {
     const source = event.data.rolls?.[0];
     const notation = source?.diceNotation;
     const result = source?.result;
@@ -466,11 +599,12 @@
     const formula = parts.join(" + ").replace(/\+ -/g, "-");
     const rollOptions = {
       ability,
-      target: undefined,
+      target: saveRequest ? Number(saveRequest.button.dataset.dc) : undefined,
       criticalSuccess: 20,
       criticalFailure: 1,
       configured: true,
-      originatingMessage: null
+      rollType: saveRequest ? "save" : undefined,
+      originatingMessage: saveRequest?.message?.id || null
     };
     const roll = new CONFIG.Dice.D20Roll(formula, actor.getRollData(), rollOptions);
     const data = roll.toJSON();
@@ -485,6 +619,12 @@
     for (const term of data.terms) {
       if (term.class === "D20Die" || term.faces === 20) {
         const count = Number(term.number || 1);
+        term.options = {
+          ...term.options,
+          criticalSuccess: rollOptions.criticalSuccess,
+          criticalFailure: rollOptions.criticalFailure,
+          ...(Number.isFinite(rollOptions.target) ? { target: rollOptions.target } : {})
+        };
         term.results = result.values.slice(offset, offset + count).map(value => {
           const face = Number(value);
           let active = true;
@@ -513,12 +653,35 @@
     const skill = kind === "check" ? resolveSkill(action) : null;
     const resolvedAbility = ability || (skill ? CONFIG.DND5E.skills[skill]?.ability : null);
     if (!resolvedAbility) throw new Error(`Could not identify the ${kind} ability or skill from "${action}"`);
-    const roll = buildNativeCheckSaveRoll(event, actor, resolvedAbility);
+    const saveRequest = kind === "save" ? findPendingSaveRequest(actor, resolvedAbility) : null;
+    const roll = buildNativeCheckSaveRoll(event, actor, resolvedAbility, saveRequest);
     const system = kind === "save"
-      ? { ability: resolvedAbility, type: "ability" }
+      ? {
+          ability: resolvedAbility,
+          type: "ability",
+          ...(saveRequest ? {
+            activity: saveRequest.message.system.activity,
+            item: saveRequest.message.system.item,
+            origin: saveRequest.message.id,
+            targets: [],
+            deltas: { actor: [], item: {} },
+            outcome: null,
+            resisted: false
+          } : {})
+        }
       : { ability: resolvedAbility, skill: skill || null, tool: null, type: "ability" };
     const messageData = {
-      speaker: ChatMessage.getSpeaker({ actor }),
+      speaker: (() => {
+        const speaker = saveRequest
+          ? ChatMessage.getSpeaker({ actor, token: saveRequest.token })
+          : ChatMessage.getSpeaker({ actor });
+        if (saveRequest) {
+          speaker.scene = saveRequest.token.document?.parent?.id ||
+            saveRequest.token.parent?.id || speaker.scene || null;
+          speaker.token = saveRequest.token.id || saveRequest.token.document?.id || speaker.token;
+        }
+        return speaker;
+      })(),
       flavor: `${action} - ${kind === "save" ? "Saving Throw" : "Ability Check"}`,
       type: kind,
       system,
@@ -534,7 +697,7 @@
       messageData.whisper = ChatMessage.getWhisperRecipients("GM").map(user => user.id);
     }
     const message = await CONFIG.Dice.D20Roll.toMessage([roll], messageData, { create: true });
-    return { message, actor, roll, ability: resolvedAbility, skill };
+    return { message, actor, roll, ability: resolvedAbility, skill, saveRequest };
   }
 
   async function postNativeInitiative(event) {
@@ -548,9 +711,14 @@
     });
     const combatants = game.combat?.combatants?.filter(c => c.actor?.id === result.actor.id) || [];
     if (combatants.length === 1) {
-      await combatants[0].update({ initiative: result.roll.total });
+      const dexterity = Number(result.actor.system?.abilities?.dex?.value);
+      const initiative = Number.isFinite(dexterity)
+        ? Number((Number(result.roll.total) + dexterity / 100).toFixed(2))
+        : Number(result.roll.total);
+      await combatants[0].update({ initiative });
       log("Updated combat initiative from D&D Beyond", {
-        actor: result.actor.name, total: result.roll.total, combatant: combatants[0].id
+        actor: result.actor.name, total: result.roll.total, dexterity,
+        initiative, combatant: combatants[0].id
       });
     } else {
       log("Posted initiative roll but did not update combat", {
@@ -567,10 +735,44 @@
     const items = actor.items.filter(item => normalizeItemName(item.name) === normalizeItemName(action));
     if (items.length !== 1) throw new Error(`Expected one item named "${event.data.action}" on ${actor.name}, found ${items.length}`);
     const item = items[0];
-    const activities = Array.from(item.system.activities?.values?.() || item.system.activities || [])
-      .filter(activity => Array.isArray(activity.damage?.parts) && activity.damage.parts.length &&
-        (item.type !== "weapon" || activity.type === "attack"));
-    const activity = selectPreferredAttackActivity(activities, item, "damage");
+    const sources = event.data.rolls || [];
+    const itemActivities = Array.from(item.system.activities?.values?.() || item.system.activities || []);
+    const properActivities = itemActivities.filter(activity =>
+      Array.isArray(activity.damage?.parts) && activity.damage.parts.length &&
+      (item.type === "weapon" ? activity.type === "attack" : activity.type === "damage")
+    );
+    // Legacy imported spells can store damage on a Save or Attack activity.
+    // Prefer real Damage activities whenever present; otherwise identify the
+    // legacy source by matching its configured dice to the incoming damage roll.
+    const usingLegacyActivity = item.type !== "weapon" && properActivities.length === 0;
+    const activities = usingLegacyActivity
+      ? itemActivities.filter(activity =>
+          ["save", "attack"].includes(activity.type) &&
+          Array.isArray(activity.damage?.parts) && activity.damage.parts.length
+        )
+      : properActivities;
+    let activity;
+    if (usingLegacyActivity) {
+      const matching = activities.filter(candidate => activityMatchesDamageRolls(candidate, sources));
+      if (matching.length === 1) {
+        activity = matching[0];
+      } else {
+        throw new Error(
+          `Expected one legacy activity matching the incoming damage dice on ${item.name}, found ${matching.length} matching activities among ${activities.length}`
+        );
+      }
+    } else if (activities.length === 1) {
+      activity = activities[0];
+    } else {
+      const matching = activities.filter(candidate => activityMatchesDamageRolls(candidate, sources));
+      if (matching.length === 1) {
+        activity = matching[0];
+      } else {
+        throw new Error(
+          `Expected one damage activity matching the incoming dice on ${item.name}, found ${matching.length} matching activities among ${activities.length}`
+        );
+      }
+    }
     return { actor, item, activity };
   }
 

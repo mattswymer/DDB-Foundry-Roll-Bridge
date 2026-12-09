@@ -4,6 +4,10 @@ All notable changes to DDB Direct Roll Bridge are documented here.
 
 ## [Unreleased]
 
+- Match incoming D&D Beyond saving throws to a single, recent Foundry save request for the currently targeted actor and ability; carry over its DC, activity, item, and originating message. Ambiguous or unmatched saves remain standalone rather than receiving a guessed DC.
+- Select among multiple damage activities by matching the incoming D&D Beyond dice to the activity's configured damage dice.
+- Add the actor's Dexterity score as hundredths to the combat tracker initiative value to break ties without changing the displayed D&D Beyond roll.
+
 ## [1.1.2] - 2026-11-17
 
 - Reconstruct standalone D&D Beyond custom dice rolls (including d100 and mixed dice) as native Foundry Roll messages using the exact die results supplied by D&D Beyond.
