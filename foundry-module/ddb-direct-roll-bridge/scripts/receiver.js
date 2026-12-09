@@ -472,12 +472,28 @@
     return null;
   }
 
-  function findPendingSaveRequest(actor, ability) {
-    const targetTokens = Array.from(game.user?.targets || []).filter(token =>
-      (token.actor?.id || token.document?.actor?.id) === actor.id
-    );
-    if (targetTokens.length !== 1) return null;
+  function getRecordedTargetTokens(message) {
+    const card = document.querySelector?.(`[data-message-id="${message.id}"]`);
+    if (!card) return [];
 
+    const entries = Array.from(card.querySelectorAll?.(
+      "recorded-targets .target-entries li.active[data-uuid]"
+    ) || []);
+    const uuids = entries.map(entry => String(entry.dataset?.uuid || "").trim()).filter(Boolean);
+    const tokens = [];
+
+    for (const uuid of uuids) {
+      const match = uuid.match(/^Scene\.([^.]+)\.Token\.([^.]+)$/);
+      if (!match) continue;
+      const tokenDocument = game.scenes?.get?.(match[1])?.tokens?.get?.(match[2]);
+      const token = tokenDocument?.object || tokenDocument;
+      if (token?.actor) tokens.push(token);
+    }
+
+    return tokens;
+  }
+
+  function findPendingSaveRequest(actor, ability) {
     const now = Date.now();
     const candidates = [];
     for (const message of Array.from(game.messages?.contents || [])) {
@@ -490,7 +506,12 @@
         String(button.dataset?.ability || "").toLowerCase() === ability &&
         Number.isFinite(Number(button.dataset?.dc))
       );
-      if (requests.length === 1) {
+      if (requests.length !== 1) continue;
+
+      const targetTokens = getRecordedTargetTokens(message).filter(token =>
+        (token.actor?.id || token.document?.actor?.id) === actor.id
+      );
+      if (targetTokens.length === 1) {
         candidates.push({ message, button: requests[0], token: targetTokens[0] });
       }
     }
