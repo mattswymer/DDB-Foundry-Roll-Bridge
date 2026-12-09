@@ -342,10 +342,11 @@ test('damage activity selection matches the incoming dice when an item has multi
 });
 
 for (const spell of [
-  { name: 'Thunderwave (Legacy)', count: 2, type: 'thunder', values: [3, 6] },
-  { name: 'Shatter (Legacy)', count: 3, type: 'thunder', values: [2, 4, 7] }
+  { name: 'Thunderwave (Legacy)', count: 2, rolledCount: 6, activityType: 'save', type: 'thunder', values: [2, 7, 4, 1, 7, 1] },
+  { name: 'Shatter (Legacy)', count: 3, rolledCount: 6, activityType: 'save', type: 'thunder', values: [2, 1, 1, 5, 8, 4] },
+  { name: 'Scorching Ray (Legacy)', count: 2, rolledCount: 2, activityType: 'attack', denomination: 6, type: 'fire', values: [6, 3] }
 ]) {
-  test(`legacy ${spell.name} uses its Save activity as the native damage source`, async () => {
+  test(`legacy ${spell.name} uses its legacy activity as the native damage source`, async () => {
     const actor = makeActor();
     const activity = {
       id: `save-${spell.name.toLowerCase().replace(/[^a-z]+/g, '-')}`,
@@ -386,7 +387,7 @@ for (const spell of [
         context: { entityId: 'ddb-character-1', name: 'Tyndall', messageScope: 'gameId' },
         rolls: [{
           rollType: 'damage',
-          diceNotation: { set: [{ count: spell.count, dieType: 'd8', operation: 0 }], constant: 0 },
+          diceNotation: { set: [{ count: spell.rolledCount, dieType: `d${spell.denomination || 8}`, operation: 0 }], constant: 0 },
           result: { values: spell.values, constant: 0, total: spell.values.reduce((sum, value) => sum + value, 0) }
         }]
       }
