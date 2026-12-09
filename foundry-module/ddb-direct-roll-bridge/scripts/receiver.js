@@ -709,11 +709,31 @@
     if (items.length !== 1) throw new Error(`Expected one item named "${event.data.action}" on ${actor.name}, found ${items.length}`);
     const item = items[0];
     const sources = event.data.rolls || [];
-    const activities = Array.from(item.system.activities?.values?.() || item.system.activities || [])
-      .filter(activity => Array.isArray(activity.damage?.parts) && activity.damage.parts.length &&
-        (item.type === "weapon" ? activity.type === "attack" : activity.type === "damage"));
+    const itemActivities = Array.from(item.system.activities?.values?.() || item.system.activities || []);
+    const properActivities = itemActivities.filter(activity =>
+      Array.isArray(activity.damage?.parts) && activity.damage.parts.length &&
+      (item.type === "weapon" ? activity.type === "attack" : activity.type === "damage")
+    );
+    // Legacy imported spells can store their damage on the only Save activity.
+    // Prefer real Damage activities whenever present (e.g. Wall of Fire); use a
+    // Save activity only when no proper damage activity exists and its dice match.
+    const usingLegacySaveActivity = item.type !== "weapon" && properActivities.length === 0;
+    const activities = usingLegacySaveActivity
+      ? itemActivities.filter(activity =>
+          activity.type === "save" && Array.isArray(activity.damage?.parts) && activity.damage.parts.length
+        )
+      : properActivities;
     let activity;
-    if (activities.length === 1) {
+    if (usingLegacySaveActivity) {
+      const matching = activities.filter(candidate => activityMatchesDamageRolls(candidate, sources));
+      if (matching.length === 1) {
+        activity = matching[0];
+      } else {
+        throw new Error(
+          `Expected one legacy save activity matching the incoming damage dice on ${item.name}, found ${matching.length} matching activities among ${activities.length}`
+        );
+      }
+    } else if (activities.length === 1) {
       activity = activities[0];
     } else {
       const matching = activities.filter(candidate => activityMatchesDamageRolls(candidate, sources));
