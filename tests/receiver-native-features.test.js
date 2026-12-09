@@ -1,0 +1,282 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+function createHarness({ actor, targets = [], messages = [], combatants = [] }) {
+  const listeners = new Map();
+  const chatMessages = [...messages];
+  let ready;
+
+  class MockRoll {
+    constructor(formula, data = {}, options = {}) {
+      this.formula = formula;
+      this.data = data;
+      this.options = options;
+      this.terms = [...formula.matchAll(/(\\d*)d(\\d+)/gi)].map(match => ({
+        class: 'Die', number: Number(match[1] || 1), faces: Number(match[2]),
+        results: [], evaluated: false
+      }));
+      this.total = null;
+      this.evaluated = false;
+    }
+    toJSON() {
+      return {
+        class: 'D20Roll', formula: this.formula, options: this.options,
+        terms: this.terms.map(term => ({ ...term, results: [...term.results] })),
+        total: this.total, evaluated: this.evaluated
+      };
+    }
+    static fromData(data) {
+      const roll = new this(data.formula, {}, data.options || {});
+      roll.terms = data.terms;
+      roll.total = Number(data.total);
+      roll.evaluated = data.evaluated;
+      return roll;
+    }
+    async toMessage(messageData, options = {}) {
+      return ChatMessage.create({ ...messageData, roll: this, create: options.create });
+    }
+  }
+
+  class MockD20Roll extends MockRoll {
+    constructor(formula, data, options) { super(formula, data, options); }
+    static async toMessage(rolls, messageData) {
+      return ChatMessage.create({ ...messageData, rolls });
+    }
+  }
+  class MockDamageRoll extends MockRoll {
+    constructor(formula, data, options) { super(formula, data, options); }
+    static async toMessage(rolls, messageData) {
+      return ChatMessage.create({ ...messageData, rolls });
+    }
+  }
+
+  const messagesCollection = {
+    contents: chatMessages,
+    get(id) { return chatMessages.find(message => message.id === id) || null; },
+    find(callback) { return chatMessages.find(callback) || null; },
+    filter(callback) { return chatMessages.filter(callback); }
+  };
+
+  const ChatMessage = {
+    getSpeaker({ actor: speakerActor, token } = {}) {
+      return { actor: speakerActor?.id || null, token: token?.id || null, alias: speakerActor?.name || 'D&D Beyond' };
+    },
+    getWhisperRecipients() { return []; },
+    async create(data) {
+      const message = {
+        id: `message-${chatMessages.length + 1}`,
+        timestamp: Date.now(),
+        ...data,
+        async update(changes) {
+          Object.assign(this, changes);
+          if (changes['system.type']) this.system.type = changes['system.type'];
+          return this;
+        }
+      };
+      chatMessages.push(message);
+      return message;
+    }
+  };
+
+  const actors = actor ? [actor] : [];
+  const sandbox = {
+    document: {
+      addEventListener(name, callback) { listeners.set(name, callback); },
+      dispatchEvent() {},
+      createElement() {
+        let value = '';
+        return {
+          set textContent(next) { value = String(next); },
+          get innerHTML() {
+            return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+          }
+        };
+      }
+    },
+    CustomEvent: class { constructor(type, options = {}) { this.type = type; this.detail = options.detail; } },
+    Hooks: { once(name, callback) { if (name === 'ready') ready = callback; } },
+    game: {
+      modules: { get: () => ({ version: '1.1.2' }) },
+      user: { isGM: true, targets: new Set(targets) },
+      messages: messagesCollection,
+      actors: {
+        get(id) { return actors.find(entry => entry.id === id) || null; },
+        filter(callback) { return actors.filter(callback); }
+      },
+      settings: { get(_module, key) { return key === 'actorMappings' ? { 'ddb-character-1': actor?.id } : {}; } },
+      combat: { combatants }
+    },
+    ChatMessage,
+    CONFIG: {
+      DND5E: {
+        abilities: { dex: { label: 'Dexterity' }, str: { label: 'Strength' } },
+        skills: {}
+      },
+      Dice: { D20Roll: MockD20Roll, DamageRoll: MockDamageRoll }
+    },
+    console: { debug() {}, info() {}, warn() {}, error() {} },
+    Date, Set, Map, Array, Number, String, JSON, Math, Promise
+  };
+
+  vm.runInNewContext(
+    fs.readFileSync(path.join(__dirname, '../foundry-module/ddb-direct-roll-bridge/scripts/receiver.js'), 'utf8'),
+    sandbox,
+    { filename: 'receiver.js' }
+  );
+  ready();
+
+  return {
+    chatMessages,
+    async send(payload) {
+      listeners.get('DDB_DIRECT_ROLL_BRIDGE_WS_ROLL')({ detail: JSON.stringify(payload) });
+      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  };
+}
+
+function makeActor() {
+  return {
+    id: 'foundry-actor-1',
+    name: 'Tyndall',
+    system: { abilities: { dex: { value: 12 } } },
+    items: [],
+    getRollData() { return {}; }
+  };
+}
+
+function d20Event({ rollId, action, rollType, total = 16, entityId = 'ddb-character-1' }) {
+  return {
+    eventType: 'dice/roll/fulfilled',
+    entityId,
+    data: {
+      rollId, action,
+      context: { entityId, entityType: 'character', name: 'Tyndall', messageScope: 'gameId' },
+      rolls: [{
+        rollType,
+        diceNotation: { set: [{ count: 1, dieType: 'd20', operation: 0 }], constant: 0 },
+        result: { values: [total], constant: 0, text: String(total), total }
+      }]
+    }
+  };
+}
+
+test('D&D Beyond save matches one targeted Foundry save request and carries its DC and origin', async () => {
+  const actor = makeActor();
+  const token = { id: 'target-token', actor };
+  const origin = {
+    id: 'save-request-1',
+    type: 'usage',
+    timestamp: Date.now(),
+    system: {
+      activity: { id: 'activity-save', name: 'Bone Maul', type: 'save' },
+      item: { id: 'item-bone-maul', name: 'Bone Maul', type: 'feat' },
+      buttons: [{ action: 'rollSave', dataset: { dc: 22, ability: 'str' } }]
+    }
+  };
+  const h = createHarness({ actor, targets: [token], messages: [origin] });
+  await h.send(d20Event({ rollId: 'save-roll-1', action: 'str', rollType: 'save', total: 16 }));
+
+  const save = h.chatMessages.find(message => message.flags?.['ddb-direct-roll-bridge']?.ddbRollId === 'save-roll-1');
+  assert.ok(save);
+  assert.equal(save.type, 'save');
+  assert.equal(save.speaker.actor, actor.id);
+  assert.equal(save.speaker.token, token.id);
+  assert.equal(save.system.ability, 'str');
+  assert.equal(save.system.origin, origin.id);
+  assert.equal(save.system.activity.id, 'activity-save');
+  assert.equal(save.system.item.id, 'item-bone-maul');
+  assert.equal(save.rolls[0].options.target, 22);
+  assert.equal(save.rolls[0].options.originatingMessage, origin.id);
+});
+
+test('ambiguous or untargeted save requests remain standalone rather than receiving a guessed DC', async () => {
+  const actor = makeActor();
+  const request = id => ({
+    id, type: 'usage', timestamp: Date.now(),
+    system: {
+      activity: { id: `activity-${id}`, type: 'save' },
+      item: { id: `item-${id}` },
+      buttons: [{ action: 'rollSave', dataset: { dc: 22, ability: 'str' } }]
+    }
+  });
+  const h = createHarness({ actor, targets: [{ id: 'other-token', actor: { id: 'other-actor' } }], messages: [request('one'), request('two')] });
+  await h.send(d20Event({ rollId: 'save-roll-ambiguous', action: 'str', rollType: 'save' }));
+
+  const save = h.chatMessages.find(message => message.flags?.['ddb-direct-roll-bridge']?.ddbRollId === 'save-roll-ambiguous');
+  assert.ok(save);
+  assert.equal(save.system.origin, undefined);
+  assert.equal(save.rolls[0].options.target, undefined);
+  assert.equal(save.rolls[0].options.originatingMessage, null);
+});
+
+test('initiative adds the Dexterity score as hundredths to the combat tracker value', async () => {
+  const actor = makeActor();
+  const combatant = {
+    id: 'combatant-1', actor, initiative: null,
+    async update(changes) { Object.assign(this, changes); }
+  };
+  const h = createHarness({ actor, combatants: [combatant] });
+  await h.send(d20Event({ rollId: 'initiative-roll-1', action: 'initiative', rollType: 'roll', total: 8 }));
+
+  assert.equal(combatant.initiative, 8.12);
+  const message = h.chatMessages.find(entry => entry.flags?.['ddb-direct-roll-bridge']?.ddbRollId === 'initiative-roll-1');
+  assert.ok(message);
+  assert.equal(message.flavor, 'Initiative');
+  assert.equal(message.rolls[0].total, 8);
+});
+
+test('damage activity selection matches the incoming dice when an item has multiple damage activities', async () => {
+  const actor = makeActor();
+  const selected = {
+    id: 'wall-fire-damage',
+    name: 'Wall Damage',
+    type: 'damage',
+    damage: { parts: [{ number: 5, denomination: 8, types: ['fire'] }] },
+    item: null,
+    async use() {
+      const message = await ChatMessage.create({
+        type: 'usage',
+        system: {
+          activity: { id: this.id, name: this.name, type: this.type },
+          item: { id: 'wall-fire-item', name: 'Wall of Fire (Legacy)' }
+        }
+      });
+      return { message };
+    }
+  };
+  const activities = [
+    { id: 'wall-fire-place', name: 'Place Ring', type: 'utility', damage: { parts: [] } },
+    { id: 'wall-fire-on-enter', name: 'On Enter', type: 'damage', damage: { parts: [{ number: 2, denomination: 6, types: ['fire'] }] } },
+    selected
+  ];
+  const item = {
+    id: 'wall-fire-item', name: 'Wall of Fire (Legacy)', type: 'spell',
+    system: { activities: new Map(activities.map(activity => [activity.id, activity])) }
+  };
+  actor.items.push(item);
+  selected.item = item;
+  const h = createHarness({ actor });
+  await h.send({
+    eventType: 'dice/roll/fulfilled',
+    entityId: 'ddb-character-1',
+    data: {
+      rollId: 'wall-fire-damage-1',
+      action: 'Wall of Fire (Legacy)',
+      context: { entityId: 'ddb-character-1', name: 'Tyndall', messageScope: 'gameId' },
+      rolls: [{
+        rollType: 'damage',
+        diceNotation: { set: [{ count: 5, dieType: 'd8', operation: 0 }], constant: 0 },
+        result: { values: [1, 2, 3, 4, 5], constant: 0, total: 15 }
+      }]
+    }
+  });
+
+  const damage = h.chatMessages.find(message => message.flags?.['ddb-direct-roll-bridge']?.ddbRollId === 'wall-fire-damage-1');
+  assert.ok(damage);
+  assert.equal(damage.rolls[0].options.type, 'fire');
+  assert.equal(damage.system.origin, 'message-1');
+});
