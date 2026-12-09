@@ -657,7 +657,7 @@
     const sources = event.data.rolls || [];
     const activities = Array.from(item.system.activities?.values?.() || item.system.activities || [])
       .filter(activity => Array.isArray(activity.damage?.parts) && activity.damage.parts.length &&
-        (item.type !== "weapon" || activity.type === "attack"));
+        (item.type === "weapon" ? activity.type === "attack" : activity.type === "damage"));
     let activity;
     if (activities.length === 1) {
       activity = activities[0];
