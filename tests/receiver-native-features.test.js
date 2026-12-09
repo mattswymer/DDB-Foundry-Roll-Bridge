@@ -238,14 +238,15 @@ test('damage activity selection matches the incoming dice when an item has multi
     damage: { parts: [{ number: 5, denomination: 8, types: ['fire'] }] },
     item: null,
     async use() {
-      const message = await ChatMessage.create({
-        type: 'usage',
-        system: {
-          activity: { id: this.id, name: this.name, type: this.type },
-          item: { id: 'wall-fire-item', name: 'Wall of Fire (Legacy)' }
+      return {
+        message: {
+          id: 'wall-fire-usage',
+          system: {
+            activity: { id: this.id, name: this.name, type: this.type },
+            item: { id: 'wall-fire-item', name: 'Wall of Fire (Legacy)' }
+          }
         }
-      });
-      return { message };
+      };
     }
   };
   const activities = [
@@ -278,5 +279,5 @@ test('damage activity selection matches the incoming dice when an item has multi
   const damage = h.chatMessages.find(message => message.flags?.['ddb-direct-roll-bridge']?.ddbRollId === 'wall-fire-damage-1');
   assert.ok(damage);
   assert.equal(damage.rolls[0].options.type, 'fire');
-  assert.equal(damage.system.origin, 'message-1');
+  assert.equal(damage.system.origin, 'wall-fire-usage');
 });
