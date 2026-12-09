@@ -340,3 +340,64 @@ test('damage activity selection matches the incoming dice when an item has multi
   assert.equal(damage.rolls[0].options.type, 'fire');
   assert.equal(damage.system.origin, 'wall-fire-usage');
 });
+
+for (const spell of [
+  { name: 'Thunderwave (Legacy)', count: 2, type: 'thunder', values: [3, 6] },
+  { name: 'Shatter (Legacy)', count: 3, type: 'thunder', values: [2, 4, 7] }
+]) {
+  test(`legacy ${spell.name} uses its Save activity as the native damage source`, async () => {
+    const actor = makeActor();
+    const activity = {
+      id: `save-${spell.name.toLowerCase().replace(/[^a-z]+/g, '-')}`,
+      name: 'Save',
+      type: 'save',
+      damage: {
+        onSave: 'half',
+        parts: [{ number: spell.count, denomination: 8, types: [spell.type] }]
+      },
+      item: null,
+      async use() {
+        return {
+          message: {
+            id: `${spell.name}-usage`,
+            system: {
+              activity: { id: this.id, name: this.name, type: this.type },
+              item: { id: `${spell.name}-item`, name: spell.name }
+            }
+          }
+        };
+      }
+    };
+    const item = {
+      id: `${spell.name}-item`,
+      name: spell.name,
+      type: 'spell',
+      system: { activities: new Map([[activity.id, activity]]) }
+    };
+    activity.item = item;
+    actor.items.push(item);
+    const h = createHarness({ actor });
+    await h.send({
+      eventType: 'dice/roll/fulfilled',
+      entityId: 'ddb-character-1',
+      data: {
+        rollId: `${spell.name}-damage-roll`,
+        action: spell.name,
+        context: { entityId: 'ddb-character-1', name: 'Tyndall', messageScope: 'gameId' },
+        rolls: [{
+          rollType: 'damage',
+          diceNotation: { set: [{ count: spell.count, dieType: 'd8', operation: 0 }], constant: 0 },
+          result: { values: spell.values, constant: 0, total: spell.values.reduce((sum, value) => sum + value, 0) }
+        }]
+      }
+    });
+
+    const damage = h.chatMessages.find(message =>
+      message.flags?.['ddb-direct-roll-bridge']?.ddbRollId === `${spell.name}-damage-roll`
+    );
+    assert.ok(damage, 'native damage message should be created');
+    assert.equal(damage.flags['ddb-direct-roll-bridge'].fallback, undefined);
+    assert.equal(damage.rolls[0].options.type, spell.type);
+    assert.equal(damage.system.origin, `${spell.name}-usage`);
+  });
+}
