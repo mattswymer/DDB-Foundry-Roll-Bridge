@@ -2,11 +2,14 @@
 
 All notable changes to DDB Direct Roll Bridge are documented here.
 
-## [Unreleased]
+## [1.1.3] - 2026-12-09
 
-- Match incoming D&D Beyond saving throws to a single, recent Foundry save request for the currently targeted actor and ability; carry over its DC, activity, item, and originating message. Ambiguous or unmatched saves remain standalone rather than receiving a guessed DC.
-- Select among multiple damage activities by matching the incoming D&D Beyond dice to the activity's configured damage dice.
-- Add the actor's Dexterity score as hundredths to the combat tracker initiative value to break ties without changing the displayed D&D Beyond roll.
+- Associate D&D Beyond saving throws with the matching recent Foundry save request for the targeted actor and ability, carrying over the DC, activity, item, token, and originating message. Ambiguous or unmatched saves remain standalone rather than receiving a guessed DC.
+- Correctly display successful and failed associated saves using Foundry's native outcome markers.
+- Match incoming damage rolls to the correct activity when an item has multiple damage activities.
+- Support legacy spell damage stored on Save or Attack activities, including upcast Thunderwave and Shatter rolls and Scorching Ray.
+- Break combat initiative ties using the actor's Dexterity score as hundredths while preserving the original D&D Beyond roll total in chat.
+- Add regression tests for save association, outcome markers, activity selection, legacy spell damage, and initiative ties.
 
 ## [1.1.2] - 2026-11-17
 
