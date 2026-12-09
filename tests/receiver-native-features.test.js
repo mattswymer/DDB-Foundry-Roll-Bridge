@@ -96,8 +96,8 @@ function createHarness({ actor, targets = [], messages = [], combatants = [], sc
         };
       },
       querySelector(selector) {
-        const match = selector.match(/\\[data-message-id="([^"]+)"\\]/);
-        const message = match && chatMessages.find(entry => entry.id === match[1]);
+        const messageId = selector.split('"')[1];
+        const message = chatMessages.find(entry => entry.id === messageId);
         if (!message) return null;
         return {
           querySelectorAll(query) {
