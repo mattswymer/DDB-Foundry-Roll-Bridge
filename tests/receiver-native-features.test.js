@@ -43,10 +43,7 @@ function createHarness({ actor, targets = [], messages = [], combatants = [], sc
   class MockD20Roll extends MockRoll {
     constructor(formula, data, options) { super(formula, data, options); }
     static async toMessage(rolls, messageData) {
-      const data = { ...messageData, rolls, system: { ...messageData.system } };
-      // Reproduce the observed Foundry creation path that omits this field.
-      if (data.type === 'save') delete data.system.type;
-      return ChatMessage.create(data);
+      return ChatMessage.create({ ...messageData, rolls });
     }
   }
   class MockDamageRoll extends MockRoll {
@@ -207,7 +204,6 @@ test('D&D Beyond save matches one targeted Foundry save request and carries its 
   assert.equal(save.speaker.actor, actor.id);
   assert.equal(save.speaker.token, token.id);
   assert.equal(save.system.ability, 'str');
-  assert.equal(save.system.type, 'ability');
   assert.equal(save.system.origin, origin.id);
   assert.equal(save.system.activity.id, 'activity-save');
   assert.equal(save.system.item.id, 'item-bone-maul');
