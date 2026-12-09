@@ -250,8 +250,8 @@ test('damage activity selection matches the incoming dice when an item has multi
     }
   };
   const activities = [
-    { id: 'wall-fire-place', name: 'Place Ring', type: 'utility', damage: { parts: [] } },
-    { id: 'wall-fire-on-enter', name: 'On Enter', type: 'damage', damage: { parts: [{ number: 2, denomination: 6, types: ['fire'] }] } },
+    { id: 'wall-fire-place', name: 'Place Wall', type: 'save', damage: { parts: [{ number: 6, denomination: 8, types: ['fire'] }] } },
+    { id: 'wall-fire-ring', name: 'Place Ring', type: 'save', damage: { parts: [{ number: 6, denomination: 8, types: ['fire'] }] } },
     selected
   ];
   const item = {
