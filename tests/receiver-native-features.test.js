@@ -62,7 +62,12 @@ function createHarness({ actor, targets = [], messages = [], combatants = [], sc
 
   const ChatMessage = {
     getSpeaker({ actor: speakerActor, token } = {}) {
-      return { actor: speakerActor?.id || null, token: token?.id || null, alias: speakerActor?.name || 'D&D Beyond' };
+      return {
+        scene: token?.document?.parent?.id || null,
+        actor: speakerActor?.id || null,
+        token: token?.id || null,
+        alias: speakerActor?.name || 'D&D Beyond'
+      };
     },
     getWhisperRecipients() { return []; },
     async create(data) {
@@ -183,7 +188,7 @@ function d20Event({ rollId, action, rollType, total = 16, entityId = 'ddb-charac
 
 test('D&D Beyond save matches one targeted Foundry save request and carries its DC and origin', async () => {
   const actor = makeActor();
-  const token = { id: 'target-token', actor };
+  const token = { id: 'target-token', actor, document: { parent: { id: 'scene-1' } } };
   const origin = {
     id: 'save-request-1',
     type: 'usage',
@@ -203,12 +208,17 @@ test('D&D Beyond save matches one targeted Foundry save request and carries its 
   assert.equal(save.type, 'save');
   assert.equal(save.speaker.actor, actor.id);
   assert.equal(save.speaker.token, token.id);
+  assert.equal(save.speaker.scene, 'scene-1');
   assert.equal(save.system.ability, 'str');
   assert.equal(save.system.origin, origin.id);
   assert.equal(save.system.activity.id, 'activity-save');
   assert.equal(save.system.item.id, 'item-bone-maul');
   assert.equal(save.rolls[0].options.target, 22);
   assert.equal(save.rolls[0].options.originatingMessage, origin.id);
+  const d20 = save.rolls[0].terms.find(term => term.faces === 20);
+  assert.equal(d20.options.target, 22);
+  assert.equal(d20.options.criticalSuccess, 20);
+  assert.equal(d20.options.criticalFailure, 1);
 });
 
 test('multiple matching save requests associate with the newest targeted usage card', async () => {
