@@ -24,6 +24,9 @@ Roll on D&D Beyond and see the result appear in Foundry VTT chat. The Foundry mo
 - Captures completed D&D Beyond game-log roll events.
 - Reconstructs supported attacks, ability checks, saving throws, initiative, damage, and healing as native D&D 5e chat messages.
 - Preserves D&D Beyond's actual die results, including advantage and disadvantage d20 results.
+- Associates D&D Beyond saving throws with the matching Foundry save request when the target and ability can be identified unambiguously, preserving DC and native success/failure display.
+- Selects the matching damage activity when an item has multiple possible damage sources, including legacy spell activities.
+- Breaks initiative ties using Dexterity without changing the displayed D&D Beyond roll total.
 - Reconstructs standalone custom dice-roller rolls, including d100 and mixed dice, as native Foundry Roll chat messages using D&D Beyond's actual die results; this works through the extension-free Cloud Relay path.
 - Coordinates WebSocket and DOM delivery to suppress duplicate cards and retain a fallback path.
 - Routes rolls to an eligible Foundry GM tab and supports actor mapping by D&D Beyond character ID.
