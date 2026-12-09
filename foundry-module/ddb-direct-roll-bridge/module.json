@@ -2,7 +2,7 @@
   "id": "ddb-direct-roll-bridge",
   "title": "DDB Direct Roll Bridge",
   "description": "Mirrors completed D&D Beyond rolls, including standalone custom dice rolls, into native Foundry D&D 5e chat cards through the direct D&D Beyond Cloud Relay; the browser extension is optional.",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "compatibility": {
     "minimum": "12",
     "verified": "14"
@@ -27,7 +27,7 @@
   "styles": [
     "styles/roll-card.css"
   ],
-  "download": "https://github.com/mattswymer/DDB-Foundry-Roll-Bridge/releases/download/v1.1.2/ddb-direct-roll-bridge-v1.1.2.zip",
+  "download": "https://github.com/mattswymer/DDB-Foundry-Roll-Bridge/releases/download/v1.1.3/ddb-direct-roll-bridge-v1.1.3.zip",
   "relationships": {
     "systems": [
       {
