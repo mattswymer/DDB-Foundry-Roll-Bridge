@@ -637,11 +637,6 @@
       messageData.whisper = ChatMessage.getWhisperRecipients("GM").map(user => user.id);
     }
     const message = await CONFIG.Dice.D20Roll.toMessage([roll], messageData, { create: true });
-    // Ensure D&D 5e treats an associated save as an ability save for its
-    // success/failure display. Some message creation paths omit this field.
-    if (kind === "save" && saveRequest) {
-      await message.update({ "system.type": "ability" });
-    }
     return { message, actor, roll, ability: resolvedAbility, skill, saveRequest };
   }
 
