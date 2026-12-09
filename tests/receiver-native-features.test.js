@@ -349,12 +349,12 @@ for (const spell of [
   test(`legacy ${spell.name} uses its legacy activity as the native damage source`, async () => {
     const actor = makeActor();
     const activity = {
-      id: `save-${spell.name.toLowerCase().replace(/[^a-z]+/g, '-')}`,
-      name: 'Save',
-      type: 'save',
+      id: `${spell.activityType}-${spell.name.toLowerCase().replace(/[^a-z]+/g, '-')}`,
+      name: spell.activityType === 'save' ? 'Save' : 'Attack',
+      type: spell.activityType,
       damage: {
-        onSave: 'half',
-        parts: [{ number: spell.count, denomination: 8, types: [spell.type] }]
+        ...(spell.activityType === 'save' ? { onSave: 'half' } : {}),
+        parts: [{ number: spell.count, denomination: spell.denomination || 8, types: [spell.type] }]
       },
       item: null,
       async use() {
