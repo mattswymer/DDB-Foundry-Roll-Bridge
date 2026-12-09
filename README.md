@@ -10,7 +10,7 @@ Roll on D&D Beyond and see the result appear in Foundry VTT chat. The Foundry mo
 
 **Version:** 1.1.3 (release packaging pending)  
 **Package:** Foundry VTT module (Cloud Relay delivery; browser extension optional)  
-**Status:** v1.1.3 adds targeted save-card association and outcome markers, correct damage-activity selection, legacy spell damage matching (including upcast damage), and Dexterity-based initiative tie-breaking. The changes passed automated tests and were live-tested in Foundry.
+**Status:** v1.1.3 adds targeted save-card association and outcome markers, correct damage-activity selection, legacy spell damage matching (including upcast damage), and Dexterity-based initiative tie-breaking. The changes passed automated tests and were live-tested in Foundry. Tagging v1.1.3 publishes the install manifest and module ZIP automatically.
 
 ## Project links
 
