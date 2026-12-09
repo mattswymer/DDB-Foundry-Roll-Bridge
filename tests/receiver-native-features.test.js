@@ -117,7 +117,7 @@ function createHarness({ actor, targets = [], messages = [], combatants = [] }) 
       },
       Dice: { D20Roll: MockD20Roll, DamageRoll: MockDamageRoll }
     },
-    console: { debug() {}, info() {}, warn() {}, error() {} },
+    console,
     Date, Set, Map, Array, Number, String, JSON, Math, Promise
   };
 
