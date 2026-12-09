@@ -211,10 +211,11 @@ test('D&D Beyond save matches one targeted Foundry save request and carries its 
   assert.equal(save.rolls[0].options.originatingMessage, origin.id);
 });
 
-test('ambiguous or untargeted save requests remain standalone rather than receiving a guessed DC', async () => {
+test('multiple matching save requests associate with the newest targeted usage card', async () => {
   const actor = makeActor();
-  const request = id => ({
-    id, type: 'usage', timestamp: Date.now(),
+  const now = Date.now();
+  const request = (id, timestamp) => ({
+    id, type: 'usage', timestamp,
     system: {
       activity: { id: `activity-${id}`, type: 'save' },
       item: { id: `item-${id}` },
@@ -224,12 +225,37 @@ test('ambiguous or untargeted save requests remain standalone rather than receiv
   });
   const h = createHarness({
     actor,
-    messages: [request('one'), request('two')],
+    messages: [request('older', now - 14000), request('newest', now)],
     sceneTokens: [{ id: 'target-token', actor }]
   });
-  await h.send(d20Event({ rollId: 'save-roll-ambiguous', action: 'str', rollType: 'save' }));
+  await h.send(d20Event({ rollId: 'save-roll-newest', action: 'str', rollType: 'save' }));
 
-  const save = h.chatMessages.find(message => message.flags?.['ddb-direct-roll-bridge']?.ddbRollId === 'save-roll-ambiguous');
+  const save = h.chatMessages.find(message => message.flags?.['ddb-direct-roll-bridge']?.ddbRollId === 'save-roll-newest');
+  assert.ok(save);
+  assert.equal(save.system.origin, 'newest');
+  assert.equal(save.system.activity.id, 'activity-newest');
+  assert.equal(save.system.item.id, 'item-newest');
+  assert.equal(save.rolls[0].options.target, 22);
+  assert.equal(save.rolls[0].options.originatingMessage, 'newest');
+});
+
+test('untargeted save requests remain standalone rather than receiving a guessed DC', async () => {
+  const actor = makeActor();
+  const h = createHarness({
+    actor,
+    messages: [{
+      id: 'untargeted', type: 'usage', timestamp: Date.now(),
+      system: {
+        activity: { id: 'activity-untargeted', type: 'save' },
+        item: { id: 'item-untargeted' },
+        buttons: [{ action: 'rollSave', dataset: { dc: 22, ability: 'str' } }]
+      }
+    }],
+    sceneTokens: [{ id: 'target-token', actor }]
+  });
+  await h.send(d20Event({ rollId: 'save-roll-untargeted', action: 'str', rollType: 'save' }));
+
+  const save = h.chatMessages.find(message => message.flags?.['ddb-direct-roll-bridge']?.ddbRollId === 'save-roll-untargeted');
   assert.ok(save);
   assert.equal(save.system.origin, undefined);
   assert.equal(save.rolls[0].options.target, undefined);
