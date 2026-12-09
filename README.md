@@ -8,9 +8,9 @@
 
 Roll on D&D Beyond and see the result appear in Foundry VTT chat. The Foundry module can connect directly to the D&D Beyond Cloud Relay, so the normal relay setup does not require a browser extension. A Chrome/Edge extension is also available as an alternate delivery path.
 
-**Version:** 1.1.2 (main; release packaging pending)  
+**Version:** 1.1.2 (published)  
 **Package:** Foundry VTT module (Cloud Relay delivery; browser extension optional)  
-**Status:** The v1.1.2 custom-roll fix is merged into `main`, passes automated tests, and has been live-tested through the extension-free direct Cloud Relay path. v1.1.1 remains the latest published release until the v1.1.2 release is packaged.
+**Status:** v1.1.2 is the latest published release. Its standalone custom-roll fix passes automated tests and has been live-tested through the extension-free direct Cloud Relay path.
 
 ## Project links
 
