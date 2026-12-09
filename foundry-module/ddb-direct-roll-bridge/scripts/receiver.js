@@ -312,7 +312,7 @@
       return `${Number(part.number)}d${Number(part.denomination)}`;
     }
     const formula = String(part?.formula || part?.custom?.formula || "");
-    const dice = [...formula.matchAll(/(\\d*)d(\\d+)/gi)]
+    const dice = [...formula.matchAll(/(\d*)d(\d+)/gi)]
       .map(match => `${Number(match[1] || 1)}d${Number(match[2])}`)
       .sort();
     return dice.length ? dice.join("+") : null;
