@@ -203,7 +203,7 @@ test('ambiguous or untargeted save requests remain standalone rather than receiv
       buttons: [{ action: 'rollSave', dataset: { dc: 22, ability: 'str' } }]
     }
   });
-  const h = createHarness({ actor, targets: [{ id: 'other-token', actor: { id: 'other-actor' } }], messages: [request('one'), request('two')] });
+  const h = createHarness({ actor, targets: [{ id: 'target-token', actor }], messages: [request('one'), request('two')] });
   await h.send(d20Event({ rollId: 'save-roll-ambiguous', action: 'str', rollType: 'save' }));
 
   const save = h.chatMessages.find(message => message.flags?.['ddb-direct-roll-bridge']?.ddbRollId === 'save-roll-ambiguous');
