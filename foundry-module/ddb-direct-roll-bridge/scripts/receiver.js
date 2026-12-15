@@ -361,13 +361,17 @@
     const actor = resolveActorForEvent(event);
 
     const items = actor.items.filter(i => normalizeItemName(i.name) === normalizeItemName(action));
-    if (items.length !== 1) throw new Error(`Expected one item named "${action}" on ${actor.name}, found ${items.length}`);
-    const item = items[0];
-
-    const activities = Array.from(item.system.activities?.values?.() || item.system.activities || [])
-      .filter(a => a.type === "attack");
-    const activity = selectPreferredAttackActivity(activities, item, "attack");
-    return { actor, item, activity };
+    if (items.length === 1) {
+      const item = items[0];
+      const activities = Array.from(item.system.activities?.values?.() || item.system.activities || [])
+        .filter(a => a.type === "attack");
+      if (activities.length) return { actor, item, activity: selectPreferredAttackActivity(activities, item, "attack"), standalone: false };
+      if (normalizeItemName(action) === "blade of disaster") return { actor, item, activity: null, standalone: true };
+    }
+    if (!items.length && normalizeItemName(action) === "blade of disaster") {
+      return { actor, item: null, activity: null, standalone: true };
+    }
+    throw new Error(`Expected one item with an attack activity named "${action}" on ${actor.name}, found ${items.length}`);
   }
 
   function buildNativeD20Roll(event, actor, activity, usageMessage) {
@@ -397,16 +401,15 @@
     if (constant !== 0) formulaParts.push(String(constant));
     const formula = formulaParts.join(" + ").replace(/\+ -/g, "-");
 
-    const targets = usageMessage.system?.targets || [];
+    const targets = usageMessage?.system?.targets || [];
     const target = targets.length === 1 ? targets[0].ac : undefined;
-    const ability = activity.attack?.ability && activity.attack.ability !== "none"
-      ? activity.attack.ability
-      : activity._getAbilityOptions?.()[0]?.value;
-    const item = activity.item;
-    const last = item.getFlag("dnd5e", `last.${activity.id}`) || {};
-    const attackModes = item.system.attackModes || [];
-    const ammunitionOptions = item.system.ammunitionOptions || [];
-    const masteryOptions = item.system.masteryOptions || [];
+    const ability = activity?.attack?.ability && activity.attack.ability !== "none"
+      ? activity.attack.ability : activity?._getAbilityOptions?.()[0]?.value || "spell";
+    const item = activity?.item || null;
+    const last = item?.getFlag("dnd5e", `last.${activity.id}`) || {};
+    const attackModes = item?.system.attackModes || [];
+    const ammunitionOptions = item?.system.ammunitionOptions || [];
+    const masteryOptions = item?.system.masteryOptions || [];
     const attackMode = attackModes.some(option => option.value === last.attackMode)
       ? last.attackMode : attackModes[0]?.value;
     const ammunition = ammunitionOptions.some(option => option.value === last.ammunition)
@@ -416,11 +419,11 @@
     const options = {
       target: Number.isFinite(target) ? target : undefined,
       ability, ammunition, attackMode, mastery,
-      criticalSuccess: activity.criticalThreshold,
+      criticalSuccess: activity?.criticalThreshold ?? 18,
       criticalFailure: 1,
       rollType: "attack",
       configured: true,
-      originatingMessage: usageMessage.id
+      originatingMessage: usageMessage?.id || undefined
     };
 
     const roll = new CONFIG.Dice.D20Roll(formula, actor.getRollData(), options);
@@ -731,49 +734,31 @@
 
   function findDamageSource(event) {
     const actor = resolveActorForEvent(event);
-    const action = String(event.data.action || "").trim().toLowerCase();
-    const items = actor.items.filter(item => normalizeItemName(item.name) === normalizeItemName(action));
-    if (items.length !== 1) throw new Error(`Expected one item named "${event.data.action}" on ${actor.name}, found ${items.length}`);
-    const item = items[0];
+    const action = String(event.data.action || "").trim();
+    const baseAction = action.replace(/\s*\(lvl\s*\d+\)\s*$/i, "").trim();
+    const items = actor.items.filter(item => normalizeItemName(item.name) === normalizeItemName(baseAction));
     const sources = event.data.rolls || [];
-    const itemActivities = Array.from(item.system.activities?.values?.() || item.system.activities || []);
-    const properActivities = itemActivities.filter(activity =>
-      Array.isArray(activity.damage?.parts) && activity.damage.parts.length &&
-      (item.type === "weapon" ? activity.type === "attack" : activity.type === "damage")
-    );
-    // Legacy imported spells can store damage on a Save or Attack activity.
-    // Prefer real Damage activities whenever present; otherwise identify the
-    // legacy source by matching its configured dice to the incoming damage roll.
-    const usingLegacyActivity = item.type !== "weapon" && properActivities.length === 0;
-    const activities = usingLegacyActivity
-      ? itemActivities.filter(activity =>
-          ["save", "attack"].includes(activity.type) &&
-          Array.isArray(activity.damage?.parts) && activity.damage.parts.length
-        )
-      : properActivities;
-    let activity;
-    if (usingLegacyActivity) {
-      const matching = activities.filter(candidate => activityMatchesDamageRolls(candidate, sources));
-      if (matching.length === 1) {
-        activity = matching[0];
-      } else {
-        throw new Error(
-          `Expected one legacy activity matching the incoming damage dice on ${item.name}, found ${matching.length} matching activities among ${activities.length}`
-        );
-      }
-    } else if (activities.length === 1) {
-      activity = activities[0];
-    } else {
-      const matching = activities.filter(candidate => activityMatchesDamageRolls(candidate, sources));
-      if (matching.length === 1) {
-        activity = matching[0];
-      } else {
-        throw new Error(
-          `Expected one damage activity matching the incoming dice on ${item.name}, found ${matching.length} matching activities among ${activities.length}`
-        );
-      }
+    if (normalizeItemName(baseAction) === "blade of disaster") {
+      return { actor, item: items[0] || null, activity: null, standalone: true, damageType: "force" };
     }
-    return { actor, item, activity };
+    if (!items.length) throw new Error(`Expected one item named "${baseAction}" on ${actor.name}, found 0`);
+    const itemActivities = items.flatMap(item => Array.from(item.system.activities?.values?.() || item.system.activities || [])
+      .filter(activity => Array.isArray(activity.damage?.parts) && activity.damage.parts.length)
+      .map(activity => ({ item, activity })));
+    const matching = itemActivities.filter(({ activity }) => activityMatchesDamageRolls(activity, sources));
+    if (!matching.length) throw new Error(`No matching damage activity found for "${action}" on ${actor.name}`);
+    const eventSignature = sources.map(source => {
+      const set = source?.diceNotation?.set?.[0];
+      return set ? `${Number(set.count || set.dice?.length || 0)}d${Number(String(set.dieType || "").replace(/^d/i, ""))}` : "";
+    }).sort().join("+");
+    const exact = matching.filter(({ activity }) =>
+      (activity.damage?.parts || []).map(getDamagePartSignature).filter(Boolean).sort().join("+") === eventSignature
+    );
+    const pool = exact.length ? exact : matching;
+    const feature = pool.filter(({ item, activity }) => item.type === "feat" && activity.type === "damage");
+    const selected = feature.length === 1 ? feature[0] : pool.length === 1 ? pool[0] : null;
+    if (!selected) throw new Error(`Found ${pool.length} equally valid damage activities for "${action}" on ${actor.name}`);
+    return { actor: selected.item.parent, item: selected.item, activity: selected.activity, standalone: false };
   }
 
   function findHealingSource(event) {
@@ -884,32 +869,28 @@
 
   async function postNativeDamage(event) {
     if (!game.user?.isGM) throw new Error("The Foundry session receiving rolls must be a GM");
-    const { actor, item, activity } = findDamageSource(event);
-    const key = `${actor.id}:${item.id}`;
-    let usageMessage = game.messages.get(latestAttackContexts.get(key)?.usageMessageId);
-    if (!usageMessage) {
+    const { actor, item, activity, standalone, damageType } = findDamageSource(event);
+    const key = item ? `${actor.id}:${item.id}` : null;
+    let usageMessage = key ? game.messages.get(latestAttackContexts.get(key)?.usageMessageId) : null;
+    if (!standalone && !usageMessage) {
       const usage = await activity.use(
         { consume: false, subsequentActions: false },
         { configure: false }
       );
       usageMessage = usage?.message;
     }
-    if (!usageMessage) throw new Error("Foundry did not create a native activity usage card");
-
+    if (!standalone && !usageMessage) throw new Error("Foundry did not create a native activity usage card");
     const sources = event.data.rolls || [];
     if (!sources.length) throw new Error("D&D Beyond damage event contains no rolls");
-    const damageParts = activity.damage.parts;
+    const damageParts = activity?.damage?.parts || [];
     const rolls = sources.map((source, index) => {
-      const part = damageParts[Math.min(index, damageParts.length - 1)];
-      return buildNativeDamageRoll(event, actor, part, source);
+      const part = damageParts[Math.min(index, damageParts.length - 1)] || { types: [damageType] };
+      return buildNativeDamageRoll(event, actor, part, source, damageType);
     });
-    const system = {
-      ...(usageMessage.system?.toObject?.() || usageMessage.system || {}),
-      origin: usageMessage.id
-    };
+    const system = usageMessage ? { ...(usageMessage.system?.toObject?.() || usageMessage.system || {}), origin: usageMessage.id } : {};
     const messageData = {
       speaker: ChatMessage.getSpeaker({ actor }),
-      flavor: `${item.name} - Damage Roll`,
+      flavor: `${item?.name || event.data.action} - Damage Roll`,
       type: "damage",
       system,
       flags: {
@@ -1127,18 +1108,17 @@
       throw new Error(`Native handling not yet enabled for roll type "${source?.rollType || "unknown"}"`);
     }
 
-    const { actor, item, activity } = findAttackSource(event);
-    const usage = await activity.use(
-      { consume: false, subsequentActions: false },
-      { configure: false }
-    );
-    const usageMessage = usage?.message;
-    if (!usageMessage) throw new Error("Foundry did not create the native activity usage card");
-
+    const { actor, item, activity, standalone } = findAttackSource(event);
+    let usageMessage = null;
+    if (!standalone) {
+      const usage = await activity.use({ consume: false, subsequentActions: false }, { configure: false });
+      usageMessage = usage?.message;
+      if (!usageMessage) throw new Error("Foundry did not create the native activity usage card");
+    }
     const roll = buildNativeD20Roll(event, actor, activity, usageMessage);
     const system = {
-      ...(usageMessage.system?.toObject?.() || usageMessage.system || {}),
-      origin: usageMessage.id,
+      ...(usageMessage?.system?.toObject?.() || usageMessage?.system || {}),
+      ...(usageMessage ? { origin: usageMessage.id } : {}),
       ability: roll.options.ability
     };
     if (roll.options.ammunition) system.ammunition = roll.options.ammunition;
@@ -1147,7 +1127,7 @@
 
     const messageData = {
       speaker: ChatMessage.getSpeaker({ actor }),
-      flavor: `${item.name} - Attack Roll`,
+      flavor: `${item?.name || event.data.action} - Attack Roll`,
       type: "attack",
       system,
       flags: {
@@ -1164,7 +1144,7 @@
     }
 
     const message = await CONFIG.Dice.D20Roll.toMessage([roll], messageData, { create: true });
-    latestAttackContexts.set(`${actor.id}:${item.id}`, { usageMessageId: usageMessage.id, attackMessageId: message.id });
+    if (item) latestAttackContexts.set(`${actor.id}:${item.id}`, { usageMessageId: usageMessage?.id || null, attackMessageId: message.id });
     return { message, usageMessage, actor, item };
   }
 
