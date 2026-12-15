@@ -990,6 +990,17 @@
     return reconstructed;
   }
 
+  function buildActorDeltas(actor, updates) {
+    const flattened = foundry.utils.flattenObject(updates);
+    const deltas = [];
+    for (const [keyPath, value] of Object.entries(flattened)) {
+      const current = foundry.utils.getProperty(actor, keyPath);
+      const delta = Number(value) - Number(current);
+      if (delta && !Number.isNaN(delta)) deltas.push({ delta, keyPath });
+    }
+    return deltas.length ? { actor: deltas } : {};
+  }
+
   async function postNativeDeathSave(event) {
     if (!game.user?.isGM) throw new Error("The Foundry session receiving rolls must be a GM");
     const actor = resolveActorForEvent(event), death = actor.system.attributes?.death;
@@ -1018,7 +1029,7 @@
     }
     const messageData = {
       speaker: ChatMessage.getSpeaker({ actor }), flavor: "Death Saving Throw", type: "save",
-      system: { type: "death", deltas: { actor: [], item: [] }, outcome },
+      system: { type: "death" },
       flags: { [MODULE_ID]: { ddbRollId: event.data.rollId, source: "ddb-websocket",
         characterId: event.entityId || event.data.context?.entityId || null } }
     };
@@ -1029,8 +1040,9 @@
     const details = { subject: actor, updates, outcome };
     if (Hooks.call("dnd5e.rollDeathSave", [roll], details) === false ||
         Hooks.call("dnd5e.rollDeathSaveV2", [roll], details) === false) return { message, actor };
+    const deltas = buildActorDeltas(actor, updates);
     if (Object.keys(updates).length) await actor.update(updates);
-    await message.update({ "system.outcome": outcome });
+    await message.update({ "system.deltas": deltas, "system.outcome": outcome });
     Hooks.callAll("dnd5e.postRollDeathSave", [roll], { message, subject: actor });
     return { message, actor, roll };
   }
