@@ -965,13 +965,149 @@
     return { message, usageMessage, actor, item };
   }
 
+  function buildNativeEventRoll(event, actor, RollClass, options = {}) {
+    const source = event?.data?.rolls?.[0], notation = source?.diceNotation, result = source?.result;
+    if (!notation || !Array.isArray(notation.set) || !notation.set.length || !result || !Array.isArray(result.values)) {
+      throw new Error("D&D Beyond event is missing dice notation or individual results");
+    }
+    const parts = [];
+    let expected = 0;
+    for (const set of notation.set) {
+      const die = String(set?.dieType || "").toLowerCase();
+      const count = Number(set?.count || set?.dice?.length || 0);
+      if (!/^d\\d+$/.test(die) || !Number.isInteger(count) || count < 1) throw new Error("Invalid D&D Beyond dice notation");
+      parts.push(`${count}${die}`); expected += count;
+    }
+    if (expected !== result.values.length) throw new Error("D&D Beyond dice count does not match individual results");
+    const constant = Number(notation.constant ?? result.constant ?? 0);
+    if (!Number.isFinite(constant)) throw new Error("Invalid D&D Beyond modifier");
+    if (constant) parts.push(String(constant));
+    const roll = new RollClass(parts.join(" + "), actor.getRollData(), options);
+    const data = roll.toJSON();
+    let offset = 0;
+    for (const term of data.terms) {
+      if (term.faces) {
+        const count = Number(term.number || 1), faces = Number(term.faces);
+        term.results = result.values.slice(offset, offset + count).map(value => {
+          const face = Number(value);
+          if (!Number.isInteger(face) || face < 1 || face > faces) throw new Error("Invalid individual die result");
+          return { result: face, active: true, discarded: false };
+        });
+        if (term.results.length !== count) throw new Error("Incomplete individual die results");
+        offset += count;
+      }
+      term.evaluated = true;
+    }
+    if (offset !== result.values.length) throw new Error("Could not map all individual die results");
+    data.evaluated = true; data.total = Number(result.total); data.options = { ...data.options, ...options };
+    const reconstructed = RollClass.fromData(data);
+    if (Number(reconstructed.total) !== Number(result.total)) throw new Error("Reconstructed total does not match D&D Beyond");
+    return reconstructed;
+  }
+
+  async function postNativeDeathSave(event) {
+    if (!game.user?.isGM) throw new Error("The Foundry session receiving rolls must be a GM");
+    const actor = resolveActorForEvent(event), death = actor.system.attributes?.death;
+    if (!death) throw new Error(`Actor "${actor.name}" does not support death saves`);
+    if (Number(actor.system.attributes.hp.value) > 0 || Number(death.failure || 0) >= 3 || Number(death.success || 0) >= 3) {
+      throw new Error(`Death save is not currently available for ${actor.name}`);
+    }
+    const roll = buildNativeEventRoll(event, actor, CONFIG.Dice.D20Roll, {
+      saveType: "death", target: 10, criticalSuccess: 20, criticalFailure: 1, rollType: "save", configured: true
+    });
+    const natural = Number(event.data.rolls?.[0]?.result?.values?.[0]), updates = {};
+    let outcome = null;
+    if (roll.total >= 10) {
+      const successes = Number(death.success || 0) + 1;
+      if (natural === 20) {
+        Object.assign(updates, { "system.attributes.death.success": 0, "system.attributes.death.failure": 0, "system.attributes.hp.value": 1 });
+        outcome = "revive";
+      } else if (successes >= 3) {
+        Object.assign(updates, { "system.attributes.death.success": 0, "system.attributes.death.failure": 0 });
+        outcome = "stable";
+      } else updates["system.attributes.death.success"] = successes;
+    } else {
+      const failures = Math.min(3, Number(death.failure || 0) + (natural === 1 ? 2 : 1));
+      updates["system.attributes.death.failure"] = failures;
+      if (failures >= 3) outcome = "death";
+    }
+    const messageData = {
+      speaker: ChatMessage.getSpeaker({ actor }), flavor: "Death Saving Throw", type: "save",
+      system: { type: "death", deltas: { actor: [], item: [] }, outcome },
+      flags: { [MODULE_ID]: { ddbRollId: event.data.rollId, source: "ddb-websocket",
+        characterId: event.entityId || event.data.context?.entityId || null } }
+    };
+    if (event.messageScope === "userId" || event.data.context?.messageScope === "userId") {
+      messageData.whisper = ChatMessage.getWhisperRecipients("GM").map(user => user.id);
+    }
+    const message = await CONFIG.Dice.D20Roll.toMessage([roll], messageData, { create: true });
+    const details = { subject: actor, updates, outcome };
+    if (Hooks.call("dnd5e.rollDeathSave", [roll], details) === false ||
+        Hooks.call("dnd5e.rollDeathSaveV2", [roll], details) === false) return { message, actor };
+    if (Object.keys(updates).length) await actor.update(updates);
+    await message.update({ "system.outcome": outcome });
+    Hooks.callAll("dnd5e.postRollDeathSave", [roll], { message, subject: actor });
+    return { message, actor, roll };
+  }
+
+  async function postNativeHitDice(event) {
+    if (!game.user?.isGM) throw new Error("The Foundry session receiving rolls must be a GM");
+    const actor = resolveActorForEvent(event), sets = event.data.rolls?.[0]?.diceNotation?.set || [];
+    if (!sets.length) throw new Error("Hit Dice event contains no dice");
+    const faces = new Set(sets.map(set => Number(String(set.dieType || "").replace(/^d/i, ""))));
+    if (faces.size !== 1) throw new Error("Hit Dice roll contains mixed denominations");
+    const denomination = `d${[...faces][0]}`;
+    const count = sets.reduce((sum, set) => sum + Number(set.count || set.dice?.length || 0), 0);
+    if (!Number.isInteger(count) || count < 1) throw new Error("Invalid Hit Dice count");
+    let cls = null;
+    if (actor.system.isNPC) {
+      const hd = actor.system.attributes?.hd;
+      if (`d${hd?.denomination}` !== denomination || Number(hd?.value || 0) < count) {
+        throw new Error(`Not enough available ${denomination} Hit Dice on ${actor.name}`);
+      }
+    } else {
+      const candidates = actor.items.filter(item => item.type === "class" &&
+        item.system.hd?.denomination === denomination &&
+        Math.max(0, Number(item.system.hd.value || 0) - Number(item.system.hd.spent || 0)) >= count);
+      if (candidates.length !== 1) throw new Error(`Expected one class with ${count} available ${denomination} Hit Dice on ${actor.name}, found ${candidates.length}`);
+      cls = candidates[0];
+    }
+    const roll = buildNativeEventRoll(event, actor, CONFIG.Dice.BasicRoll, { rollType: "hitDie" });
+    const updates = { actor: {}, class: {} };
+    if (cls) updates.class["system.hd.spent"] = Number(cls.system.hd.spent || 0) + count;
+    else updates.actor["system.attributes.hd.spent"] = Number(actor.system.attributes.hd.spent || 0) + count;
+    const hp = actor.system.attributes.hp;
+    const calculated = actor.calculateDamage([{ type: "healing", value: Number(roll.total) }], { invertHealing: false });
+    const max = Number(hp.effectiveMax ?? hp.max);
+    const healed = Math.min(Math.max(0, max - Number(hp.value || 0)), calculated ? calculated.amount : Number(roll.total));
+    updates.actor["system.attributes.hp.value"] = Number(hp.value || 0) + healed;
+    const messageData = {
+      speaker: ChatMessage.getSpeaker({ actor }), flavor: "Hit Dice", title: `Hit Dice: ${actor.name}`, type: "hitDie",
+      flags: { [MODULE_ID]: { ddbRollId: event.data.rollId, source: "ddb-websocket",
+        characterId: event.entityId || event.data.context?.entityId || null } }
+    };
+    if (event.messageScope === "userId" || event.data.context?.messageScope === "userId") {
+      messageData.whisper = ChatMessage.getWhisperRecipients("GM").map(user => user.id);
+    }
+    const message = await CONFIG.Dice.BasicRoll.toMessage([roll], messageData, { create: true });
+    const details = { subject: actor, updates };
+    if (Hooks.call("dnd5e.rollHitDie", [roll], details) === false ||
+        Hooks.call("dnd5e.rollHitDieV2", [roll], details) === false) return { message, actor, item: cls };
+    if (!foundry.utils.isEmpty(updates.actor)) await actor.update(updates.actor);
+    if (cls && !foundry.utils.isEmpty(updates.class)) await cls.update(updates.class);
+    Hooks.callAll("dnd5e.postRollHitDie", [roll], { subject: actor });
+    return { message, actor, item: cls, roll };
+  }
+
   async function postNativeEvent(event) {
     const source = event?.data?.rolls?.[0];
     const type = String(source?.rollType || "").toLowerCase();
     if (type === "to hit") return postNativeAttack(event);
     if (type === "check") return postNativeCheckOrSave(event, "check");
+    if (type === "save" && /^death$/i.test(String(event.data.action || "").trim())) return postNativeDeathSave(event);
     if (type === "save") return postNativeCheckOrSave(event, "save");
     if (type === "damage") return postNativeDamage(event);
+    if (type === "heal" && /^hit dice$/i.test(String(event.data.action || "").trim())) return postNativeHitDice(event);
     if (type === "heal") return postNativeHealing(event);
     if (type === "roll" && String(event.data.action || "").trim().toLowerCase() === "custom") {
       return postNativeCustomRoll(event);
