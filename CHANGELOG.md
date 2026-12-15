@@ -2,6 +2,14 @@
 
 All notable changes to DDB Direct Roll Bridge are documented here.
 
+## [1.1.4] - 2026-12-15
+
+- Reconstruct Blade of Disaster attack and force-damage rolls as native Foundry rolls even when the imported Legacy item has no Attack or Damage activities.
+- Disambiguate Divine Smite's duplicate feat and spell imports, including level-suffixed action names, and select the matching damage activity.
+- Reconstruct D&D Beyond death saves as native D&D 5e death-save cards using the supplied die result; apply success/failure counters and natural 1/20 outcomes to the actor.
+- Reconstruct Hit Dice rolls as native D&D 5e Hit Die cards using D&D Beyond's actual die results; spend the correct class Hit Dice and automatically apply healing.
+- Add regression coverage for native special-roll handling and actor updates.
+
 ## [1.1.3] - 2026-12-09
 
 - Associate D&D Beyond saving throws with the matching recent Foundry save request for the targeted actor and ability, carrying over the DC, activity, item, token, and originating message. Ambiguous or unmatched saves remain standalone rather than receiving a guessed DC.
