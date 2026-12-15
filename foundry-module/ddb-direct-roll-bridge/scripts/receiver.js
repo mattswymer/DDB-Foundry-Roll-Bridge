@@ -756,7 +756,7 @@
     );
     const pool = exact.length ? exact : matching;
     const feature = pool.filter(({ item, activity }) => item.type === "feat" && activity.type === "damage");
-    const upcast = /\\(lvl\\s*\\d+\\)/i.test(action)
+    const upcast = /\(lvl\s*\d+\)/i.test(action)
       ? feature.filter(({ activity }) => !/fiends or undead/i.test(String(activity.name || "")))
       : [];
     const selected = upcast.length === 1 ? upcast[0]
@@ -960,7 +960,7 @@
     for (const set of notation.set) {
       const die = String(set?.dieType || "").toLowerCase();
       const count = Number(set?.count || set?.dice?.length || 0);
-      if (!/^d\\d+$/.test(die) || !Number.isInteger(count) || count < 1) throw new Error("Invalid D&D Beyond dice notation");
+      if (!/^d\d+$/.test(die) || !Number.isInteger(count) || count < 1) throw new Error("Invalid D&D Beyond dice notation");
       parts.push(`${count}${die}`); expected += count;
     }
     if (expected !== result.values.length) throw new Error("D&D Beyond dice count does not match individual results");
