@@ -8,9 +8,9 @@
 
 Roll on D&D Beyond and see the result appear in Foundry VTT chat. The Foundry module can connect directly to the D&D Beyond Cloud Relay, so the normal relay setup does not require a browser extension. A Chrome/Edge extension is also available as an alternate delivery path.
 
-**Version:** 1.1.3 (release packaging pending)  
+**Version:** 1.1.4 (release packaging pending)  
 **Package:** Foundry VTT module (Cloud Relay delivery; browser extension optional)  
-**Status:** v1.1.3 adds targeted save-card association and outcome markers, correct damage-activity selection, legacy spell damage matching (including upcast damage), and Dexterity-based initiative tie-breaking. The changes passed automated tests and were live-tested in Foundry. Tagging v1.1.3 publishes the install manifest and module ZIP automatically.
+**Status:** v1.1.4 adds native Blade of Disaster rolls, improved Divine Smite matching, native death saves with actor-state updates, and native Hit Dice rolls with automatic resource expenditure and healing. The changes passed automated tests and were live-tested in Foundry. Tagging v1.1.4 publishes the install manifest and module ZIP automatically.
 
 ## Project links
 
@@ -26,13 +26,16 @@ Roll on D&D Beyond and see the result appear in Foundry VTT chat. The Foundry mo
 - Preserves D&D Beyond's actual die results, including advantage and disadvantage d20 results.
 - Associates D&D Beyond saving throws with the matching Foundry save request when the target and ability can be identified unambiguously, preserving DC and native success/failure display.
 - Selects the matching damage activity when an item has multiple possible damage sources, including legacy spell activities.
+- Supports Blade of Disaster attack and damage rolls when its imported Legacy item has no Attack or Damage activity.
+- Reconstructs death saves as native D&D 5e cards and applies success/failure counters and natural 1/20 outcomes to the actor.
+- Reconstructs Hit Dice rolls as native D&D 5e cards, spends the correct class Hit Dice, and automatically applies healing.
 - Breaks initiative ties using Dexterity without changing the displayed D&D Beyond roll total.
 - Reconstructs standalone custom dice-roller rolls, including d100 and mixed dice, as native Foundry Roll chat messages using D&D Beyond's actual die results; this works through the extension-free Cloud Relay path.
 - Coordinates WebSocket and DOM delivery to suppress duplicate cards and retain a fallback path.
 - Routes rolls to an eligible Foundry GM tab and supports actor mapping by D&D Beyond character ID.
 - Connects directly to the Cloud Relay from the Foundry module, with reconnect handling and session reattachment after a Foundry reload. This path does not require the browser extension.
 
-The module mirrors roll results. It does not synchronize characters, automatically apply damage or healing, or integrate with Midi-QOL. Attack resolution and damage application remain part of the normal Foundry workflow. Standalone custom dice rolls are posted as native Foundry Roll messages; unsupported character-sheet actions may still use a generic result card.
+The module mirrors roll results. It does not synchronize characters or integrate with Midi-QOL. Hit Dice healing and death-save state changes are applied automatically; ordinary damage application remains part of the normal Foundry workflow. Attack resolution and damage application remain part of the normal Foundry workflow. Standalone custom dice rolls are posted as native Foundry Roll messages; unsupported character-sheet actions may still use a generic result card.
 
 ## Requirements
 
