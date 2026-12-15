@@ -361,13 +361,17 @@
     const actor = resolveActorForEvent(event);
 
     const items = actor.items.filter(i => normalizeItemName(i.name) === normalizeItemName(action));
-    if (items.length !== 1) throw new Error(`Expected one item named "${action}" on ${actor.name}, found ${items.length}`);
-    const item = items[0];
-
-    const activities = Array.from(item.system.activities?.values?.() || item.system.activities || [])
-      .filter(a => a.type === "attack");
-    const activity = selectPreferredAttackActivity(activities, item, "attack");
-    return { actor, item, activity };
+    if (items.length === 1) {
+      const item = items[0];
+      const activities = Array.from(item.system.activities?.values?.() || item.system.activities || [])
+        .filter(a => a.type === "attack");
+      if (activities.length) return { actor, item, activity: selectPreferredAttackActivity(activities, item, "attack"), standalone: false };
+      if (normalizeItemName(action) === "blade of disaster") return { actor, item, activity: null, standalone: true };
+    }
+    if (!items.length && normalizeItemName(action) === "blade of disaster") {
+      return { actor, item: null, activity: null, standalone: true };
+    }
+    throw new Error(`Expected one item with an attack activity named "${action}" on ${actor.name}, found ${items.length}`);
   }
 
   function buildNativeD20Roll(event, actor, activity, usageMessage) {
@@ -397,16 +401,15 @@
     if (constant !== 0) formulaParts.push(String(constant));
     const formula = formulaParts.join(" + ").replace(/\+ -/g, "-");
 
-    const targets = usageMessage.system?.targets || [];
+    const targets = usageMessage?.system?.targets || [];
     const target = targets.length === 1 ? targets[0].ac : undefined;
-    const ability = activity.attack?.ability && activity.attack.ability !== "none"
-      ? activity.attack.ability
-      : activity._getAbilityOptions?.()[0]?.value;
-    const item = activity.item;
-    const last = item.getFlag("dnd5e", `last.${activity.id}`) || {};
-    const attackModes = item.system.attackModes || [];
-    const ammunitionOptions = item.system.ammunitionOptions || [];
-    const masteryOptions = item.system.masteryOptions || [];
+    const ability = activity?.attack?.ability && activity.attack.ability !== "none"
+      ? activity.attack.ability : activity?._getAbilityOptions?.()[0]?.value || actor.spellcastingAbility || "int";
+    const item = activity?.item || null;
+    const last = item?.getFlag("dnd5e", `last.${activity.id}`) || {};
+    const attackModes = item?.system.attackModes || [];
+    const ammunitionOptions = item?.system.ammunitionOptions || [];
+    const masteryOptions = item?.system.masteryOptions || [];
     const attackMode = attackModes.some(option => option.value === last.attackMode)
       ? last.attackMode : attackModes[0]?.value;
     const ammunition = ammunitionOptions.some(option => option.value === last.ammunition)
@@ -416,11 +419,11 @@
     const options = {
       target: Number.isFinite(target) ? target : undefined,
       ability, ammunition, attackMode, mastery,
-      criticalSuccess: activity.criticalThreshold,
+      criticalSuccess: activity?.criticalThreshold ?? 18,
       criticalFailure: 1,
       rollType: "attack",
       configured: true,
-      originatingMessage: usageMessage.id
+      originatingMessage: usageMessage?.id || undefined
     };
 
     const roll = new CONFIG.Dice.D20Roll(formula, actor.getRollData(), options);
@@ -731,49 +734,35 @@
 
   function findDamageSource(event) {
     const actor = resolveActorForEvent(event);
-    const action = String(event.data.action || "").trim().toLowerCase();
-    const items = actor.items.filter(item => normalizeItemName(item.name) === normalizeItemName(action));
-    if (items.length !== 1) throw new Error(`Expected one item named "${event.data.action}" on ${actor.name}, found ${items.length}`);
-    const item = items[0];
+    const action = String(event.data.action || "").trim();
+    const baseAction = action.replace(/\s*\(lvl\s*\d+\)\s*$/i, "").trim();
+    const items = actor.items.filter(item => normalizeItemName(item.name) === normalizeItemName(baseAction));
     const sources = event.data.rolls || [];
-    const itemActivities = Array.from(item.system.activities?.values?.() || item.system.activities || []);
-    const properActivities = itemActivities.filter(activity =>
-      Array.isArray(activity.damage?.parts) && activity.damage.parts.length &&
-      (item.type === "weapon" ? activity.type === "attack" : activity.type === "damage")
-    );
-    // Legacy imported spells can store damage on a Save or Attack activity.
-    // Prefer real Damage activities whenever present; otherwise identify the
-    // legacy source by matching its configured dice to the incoming damage roll.
-    const usingLegacyActivity = item.type !== "weapon" && properActivities.length === 0;
-    const activities = usingLegacyActivity
-      ? itemActivities.filter(activity =>
-          ["save", "attack"].includes(activity.type) &&
-          Array.isArray(activity.damage?.parts) && activity.damage.parts.length
-        )
-      : properActivities;
-    let activity;
-    if (usingLegacyActivity) {
-      const matching = activities.filter(candidate => activityMatchesDamageRolls(candidate, sources));
-      if (matching.length === 1) {
-        activity = matching[0];
-      } else {
-        throw new Error(
-          `Expected one legacy activity matching the incoming damage dice on ${item.name}, found ${matching.length} matching activities among ${activities.length}`
-        );
-      }
-    } else if (activities.length === 1) {
-      activity = activities[0];
-    } else {
-      const matching = activities.filter(candidate => activityMatchesDamageRolls(candidate, sources));
-      if (matching.length === 1) {
-        activity = matching[0];
-      } else {
-        throw new Error(
-          `Expected one damage activity matching the incoming dice on ${item.name}, found ${matching.length} matching activities among ${activities.length}`
-        );
-      }
+    if (normalizeItemName(baseAction) === "blade of disaster") {
+      return { actor, item: items[0] || null, activity: null, standalone: true, damageType: "force" };
     }
-    return { actor, item, activity };
+    if (!items.length) throw new Error(`Expected one item named "${baseAction}" on ${actor.name}, found 0`);
+    const itemActivities = items.flatMap(item => Array.from(item.system.activities?.values?.() || item.system.activities || [])
+      .filter(activity => Array.isArray(activity.damage?.parts) && activity.damage.parts.length)
+      .map(activity => ({ item, activity })));
+    const matching = itemActivities.filter(({ activity }) => activityMatchesDamageRolls(activity, sources));
+    if (!matching.length) throw new Error(`No matching damage activity found for "${action}" on ${actor.name}`);
+    const eventSignature = sources.map(source => {
+      const set = source?.diceNotation?.set?.[0];
+      return set ? `${Number(set.count || set.dice?.length || 0)}d${Number(String(set.dieType || "").replace(/^d/i, ""))}` : "";
+    }).sort().join("+");
+    const exact = matching.filter(({ activity }) =>
+      (activity.damage?.parts || []).map(getDamagePartSignature).filter(Boolean).sort().join("+") === eventSignature
+    );
+    const pool = exact.length ? exact : matching;
+    const feature = pool.filter(({ item, activity }) => item.type === "feat" && activity.type === "damage");
+    const upcast = /\(lvl\s*\d+\)/i.test(action)
+      ? feature.filter(({ activity }) => !/fiends or undead/i.test(String(activity.name || "")))
+      : [];
+    const selected = upcast.length === 1 ? upcast[0]
+      : feature.length === 1 ? feature[0] : pool.length === 1 ? pool[0] : null;
+    if (!selected) throw new Error(`Found ${pool.length} equally valid damage activities for "${action}" on ${actor.name}`);
+    return { actor, item: selected.item, activity: selected.activity, standalone: false };
   }
 
   function findHealingSource(event) {
@@ -884,32 +873,28 @@
 
   async function postNativeDamage(event) {
     if (!game.user?.isGM) throw new Error("The Foundry session receiving rolls must be a GM");
-    const { actor, item, activity } = findDamageSource(event);
-    const key = `${actor.id}:${item.id}`;
-    let usageMessage = game.messages.get(latestAttackContexts.get(key)?.usageMessageId);
-    if (!usageMessage) {
+    const { actor, item, activity, standalone, damageType } = findDamageSource(event);
+    const key = item ? `${actor.id}:${item.id}` : null;
+    let usageMessage = key ? game.messages.get(latestAttackContexts.get(key)?.usageMessageId) : null;
+    if (!standalone && !usageMessage) {
       const usage = await activity.use(
         { consume: false, subsequentActions: false },
         { configure: false }
       );
       usageMessage = usage?.message;
     }
-    if (!usageMessage) throw new Error("Foundry did not create a native activity usage card");
-
+    if (!standalone && !usageMessage) throw new Error("Foundry did not create a native activity usage card");
     const sources = event.data.rolls || [];
     if (!sources.length) throw new Error("D&D Beyond damage event contains no rolls");
-    const damageParts = activity.damage.parts;
+    const damageParts = activity?.damage?.parts || [];
     const rolls = sources.map((source, index) => {
-      const part = damageParts[Math.min(index, damageParts.length - 1)];
-      return buildNativeDamageRoll(event, actor, part, source);
+      const part = damageParts[Math.min(index, damageParts.length - 1)] || { types: [damageType] };
+      return buildNativeDamageRoll(event, actor, part, source, damageType);
     });
-    const system = {
-      ...(usageMessage.system?.toObject?.() || usageMessage.system || {}),
-      origin: usageMessage.id
-    };
+    const system = usageMessage ? { ...(usageMessage.system?.toObject?.() || usageMessage.system || {}), origin: usageMessage.id } : {};
     const messageData = {
       speaker: ChatMessage.getSpeaker({ actor }),
-      flavor: `${item.name} - Damage Roll`,
+      flavor: `${item?.name || event.data.action} - Damage Roll`,
       type: "damage",
       system,
       flags: {
@@ -965,13 +950,166 @@
     return { message, usageMessage, actor, item };
   }
 
+  function buildNativeEventRoll(event, actor, RollClass, options = {}) {
+    const source = event?.data?.rolls?.[0], notation = source?.diceNotation, result = source?.result;
+    if (!notation || !Array.isArray(notation.set) || !notation.set.length || !result || !Array.isArray(result.values)) {
+      throw new Error("D&D Beyond event is missing dice notation or individual results");
+    }
+    const parts = [];
+    let expected = 0;
+    for (const set of notation.set) {
+      const die = String(set?.dieType || "").toLowerCase();
+      const count = Number(set?.count || set?.dice?.length || 0);
+      if (!/^d\d+$/.test(die) || !Number.isInteger(count) || count < 1) throw new Error("Invalid D&D Beyond dice notation");
+      parts.push(`${count}${die}`); expected += count;
+    }
+    if (expected !== result.values.length) throw new Error("D&D Beyond dice count does not match individual results");
+    const constant = Number(notation.constant ?? result.constant ?? 0);
+    if (!Number.isFinite(constant)) throw new Error("Invalid D&D Beyond modifier");
+    if (constant) parts.push(String(constant));
+    const roll = new RollClass(parts.join(" + "), actor.getRollData(), options);
+    const data = roll.toJSON();
+    let offset = 0;
+    for (const term of data.terms) {
+      if (term.faces) {
+        const count = Number(term.number || 1), faces = Number(term.faces);
+        term.results = result.values.slice(offset, offset + count).map(value => {
+          const face = Number(value);
+          if (!Number.isInteger(face) || face < 1 || face > faces) throw new Error("Invalid individual die result");
+          return { result: face, active: true, discarded: false };
+        });
+        if (term.results.length !== count) throw new Error("Incomplete individual die results");
+        offset += count;
+      }
+      term.evaluated = true;
+    }
+    if (offset !== result.values.length) throw new Error("Could not map all individual die results");
+    data.evaluated = true; data.total = Number(result.total); data.options = { ...data.options, ...options };
+    const reconstructed = RollClass.fromData(data);
+    if (Number(reconstructed.total) !== Number(result.total)) throw new Error("Reconstructed total does not match D&D Beyond");
+    return reconstructed;
+  }
+
+  function buildActorDeltas(actor, updates) {
+    const flattened = foundry.utils.flattenObject(updates);
+    const deltas = [];
+    for (const [keyPath, value] of Object.entries(flattened)) {
+      const current = foundry.utils.getProperty(actor, keyPath);
+      const delta = Number(value) - Number(current);
+      if (delta && !Number.isNaN(delta)) deltas.push({ delta, keyPath });
+    }
+    return deltas.length ? { actor: deltas } : {};
+  }
+
+  async function postNativeDeathSave(event) {
+    if (!game.user?.isGM) throw new Error("The Foundry session receiving rolls must be a GM");
+    const actor = resolveActorForEvent(event), death = actor.system.attributes?.death;
+    if (!death) throw new Error(`Actor "${actor.name}" does not support death saves`);
+    if (Number(actor.system.attributes.hp.value) > 0 || Number(death.failure || 0) >= 3 || Number(death.success || 0) >= 3) {
+      throw new Error(`Death save is not currently available for ${actor.name}`);
+    }
+    const roll = buildNativeEventRoll(event, actor, CONFIG.Dice.D20Roll, {
+      saveType: "death", target: 10, criticalSuccess: 20, criticalFailure: 1, rollType: "save", configured: true
+    });
+    const natural = Number(event.data.rolls?.[0]?.result?.values?.[0]), updates = {};
+    let outcome = null;
+    if (roll.total >= 10) {
+      const successes = Number(death.success || 0) + 1;
+      if (natural === 20) {
+        Object.assign(updates, { "system.attributes.death.success": 0, "system.attributes.death.failure": 0, "system.attributes.hp.value": 1 });
+        outcome = "revive";
+      } else if (successes >= 3) {
+        Object.assign(updates, { "system.attributes.death.success": 0, "system.attributes.death.failure": 0 });
+        outcome = "stable";
+      } else updates["system.attributes.death.success"] = successes;
+    } else {
+      const failures = Math.min(3, Number(death.failure || 0) + (natural === 1 ? 2 : 1));
+      updates["system.attributes.death.failure"] = failures;
+      if (failures >= 3) outcome = "death";
+    }
+    const details = { subject: actor, updates, outcome };
+    if (Hooks.call("dnd5e.rollDeathSave", [roll], details) === false ||
+        Hooks.call("dnd5e.rollDeathSaveV2", [roll], details) === false) return { actor, roll };
+    const deltas = buildActorDeltas(actor, updates);
+    const messageData = {
+      speaker: ChatMessage.getSpeaker({ actor }), flavor: "Death Saving Throw", type: "save",
+      system: { type: "death", deltas, outcome },
+      flags: { [MODULE_ID]: { ddbRollId: event.data.rollId, source: "ddb-websocket",
+        characterId: event.entityId || event.data.context?.entityId || null } }
+    };
+    if (event.messageScope === "userId" || event.data.context?.messageScope === "userId") {
+      messageData.whisper = ChatMessage.getWhisperRecipients("GM").map(user => user.id);
+    }
+    const message = await CONFIG.Dice.D20Roll.toMessage([roll], messageData, { create: true });
+    if (Object.keys(updates).length) await actor.update(updates);
+    Hooks.callAll("dnd5e.postRollDeathSave", [roll], { message, subject: actor });
+    return { message, actor, roll };
+  }
+
+  async function postNativeHitDice(event) {
+    if (!game.user?.isGM) throw new Error("The Foundry session receiving rolls must be a GM");
+    const actor = resolveActorForEvent(event), sets = event.data.rolls?.[0]?.diceNotation?.set || [];
+    if (!sets.length) throw new Error("Hit Dice event contains no dice");
+    const faces = new Set(sets.map(set => Number(String(set.dieType || "").replace(/^d/i, ""))));
+    if (faces.size !== 1) throw new Error("Hit Dice roll contains mixed denominations");
+    const denomination = `d${[...faces][0]}`;
+    const count = sets.reduce((sum, set) => sum + Number(set.count || set.dice?.length || 0), 0);
+    if (!Number.isInteger(count) || count < 1) throw new Error("Invalid Hit Dice count");
+    let cls = null;
+    if (actor.system.isNPC) {
+      const hd = actor.system.attributes?.hd;
+      if (`d${hd?.denomination}` !== denomination ||
+          Math.max(0, Number(hd?.value || 0) - Number(hd?.spent || 0)) < count) {
+        throw new Error(`Not enough available ${denomination} Hit Dice on ${actor.name}`);
+      }
+    } else {
+      // In dnd5e 6.x, actor.system.attributes.hd.classes is a Set
+      // of full class documents. Hit Dice values are nested under system.hd.
+      const classData = Array.from(actor.system.attributes?.hd?.classes || [])
+        .filter(entry => entry.system?.hd?.denomination === denomination &&
+          Number(entry.system.hd?.value || 0) >= count);
+      const candidates = classData
+        .filter(entry => entry.type === "class" &&
+          entry.system?.hd?.denomination === denomination);
+      if (candidates.length !== 1) throw new Error(`Expected one class with ${count} available ${denomination} Hit Dice on ${actor.name}, found ${candidates.length}`);
+      cls = candidates[0];
+    }
+    const roll = buildNativeEventRoll(event, actor, CONFIG.Dice.BasicRoll, { rollType: "hitDie" });
+    const updates = { actor: {}, class: {} };
+    if (cls) updates.class["system.hd.spent"] = Number(cls.system.hd.spent || 0) + count;
+    else updates.actor["system.attributes.hd.spent"] = Number(actor.system.attributes.hd.spent || 0) + count;
+    const hp = actor.system.attributes.hp;
+    const calculated = actor.calculateDamage([{ type: "healing", value: Number(roll.total) }], { only: "healing", invertHealing: false });
+    const max = Number(hp.effectiveMax ?? hp.max);
+    const healed = Math.min(Math.max(0, max - Number(hp.value || 0)), calculated ? calculated.amount : Number(roll.total));
+    updates.actor["system.attributes.hp.value"] = Number(hp.value || 0) + healed;
+    const messageData = {
+      speaker: ChatMessage.getSpeaker({ actor }), flavor: "Hit Dice", title: `Hit Dice: ${actor.name}`, type: "hitDie",
+      flags: { [MODULE_ID]: { ddbRollId: event.data.rollId, source: "ddb-websocket",
+        characterId: event.entityId || event.data.context?.entityId || null } }
+    };
+    if (event.messageScope === "userId" || event.data.context?.messageScope === "userId") {
+      messageData.whisper = ChatMessage.getWhisperRecipients("GM").map(user => user.id);
+    }
+    const message = await CONFIG.Dice.BasicRoll.toMessage([roll], messageData, { create: true });
+    const details = { subject: actor, updates };
+    if (Hooks.call("dnd5e.rollHitDie", [roll], details) === false ||
+        Hooks.call("dnd5e.rollHitDieV2", [roll], details) === false) return { message, actor, item: cls };
+    if (!foundry.utils.isEmpty(updates.actor)) await actor.update(updates.actor);
+    if (cls && !foundry.utils.isEmpty(updates.class)) await cls.update(updates.class);
+    Hooks.callAll("dnd5e.postRollHitDie", [roll], { subject: actor });
+    return { message, actor, item: cls, roll };
+  }
+
   async function postNativeEvent(event) {
     const source = event?.data?.rolls?.[0];
     const type = String(source?.rollType || "").toLowerCase();
     if (type === "to hit") return postNativeAttack(event);
     if (type === "check") return postNativeCheckOrSave(event, "check");
+    if (type === "save" && /^death$/i.test(String(event.data.action || "").trim())) return postNativeDeathSave(event);
     if (type === "save") return postNativeCheckOrSave(event, "save");
     if (type === "damage") return postNativeDamage(event);
+    if (type === "heal" && /^hit dice$/i.test(String(event.data.action || "").trim())) return postNativeHitDice(event);
     if (type === "heal") return postNativeHealing(event);
     if (type === "roll" && String(event.data.action || "").trim().toLowerCase() === "custom") {
       return postNativeCustomRoll(event);
@@ -991,18 +1129,17 @@
       throw new Error(`Native handling not yet enabled for roll type "${source?.rollType || "unknown"}"`);
     }
 
-    const { actor, item, activity } = findAttackSource(event);
-    const usage = await activity.use(
-      { consume: false, subsequentActions: false },
-      { configure: false }
-    );
-    const usageMessage = usage?.message;
-    if (!usageMessage) throw new Error("Foundry did not create the native activity usage card");
-
+    const { actor, item, activity, standalone } = findAttackSource(event);
+    let usageMessage = null;
+    if (!standalone) {
+      const usage = await activity.use({ consume: false, subsequentActions: false }, { configure: false });
+      usageMessage = usage?.message;
+      if (!usageMessage) throw new Error("Foundry did not create the native activity usage card");
+    }
     const roll = buildNativeD20Roll(event, actor, activity, usageMessage);
     const system = {
-      ...(usageMessage.system?.toObject?.() || usageMessage.system || {}),
-      origin: usageMessage.id,
+      ...(usageMessage?.system?.toObject?.() || usageMessage?.system || {}),
+      ...(usageMessage ? { origin: usageMessage.id } : {}),
       ability: roll.options.ability
     };
     if (roll.options.ammunition) system.ammunition = roll.options.ammunition;
@@ -1011,7 +1148,7 @@
 
     const messageData = {
       speaker: ChatMessage.getSpeaker({ actor }),
-      flavor: `${item.name} - Attack Roll`,
+      flavor: `${item?.name || event.data.action} - Attack Roll`,
       type: "attack",
       system,
       flags: {
@@ -1028,7 +1165,7 @@
     }
 
     const message = await CONFIG.Dice.D20Roll.toMessage([roll], messageData, { create: true });
-    latestAttackContexts.set(`${actor.id}:${item.id}`, { usageMessageId: usageMessage.id, attackMessageId: message.id });
+    if (item) latestAttackContexts.set(`${actor.id}:${item.id}`, { usageMessageId: usageMessage?.id || null, attackMessageId: message.id });
     return { message, usageMessage, actor, item };
   }
 
