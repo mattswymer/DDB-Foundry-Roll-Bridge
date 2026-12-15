@@ -1067,8 +1067,8 @@
       // calculated class data. Its hd.value is already the remaining count;
       // the embedded class item's system.hd only stores denomination/spent.
       const classData = Array.from(actor.system.attributes?.hd?.classes || [])
-        .filter(entry => entry.system?.hd?.denomination === denomination &&
-          Number(entry.system.hd.value || 0) >= count);
+        .filter(entry => entry.system?.denomination === denomination &&
+          Number(entry.system.value || 0) >= count);
       const candidates = classData
         .map(entry => actor.items.get(entry.id))
         .filter(item => item?.type === "class" && item.system.hd?.denomination === denomination);
