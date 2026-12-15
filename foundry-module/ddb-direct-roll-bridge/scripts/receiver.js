@@ -1063,15 +1063,14 @@
         throw new Error(`Not enough available ${denomination} Hit Dice on ${actor.name}`);
       }
     } else {
-      // In dnd5e 6.x, actor.system.attributes.hd.classes contains the
-      // calculated class data. Its hd.value is already the remaining count;
-      // the embedded class item's system.hd only stores denomination/spent.
+      // In dnd5e 6.x, actor.system.attributes.hd.classes is a Set
+      // of full class documents. Hit Dice values are nested under system.hd.
       const classData = Array.from(actor.system.attributes?.hd?.classes || [])
-        .filter(entry => entry.system?.denomination === denomination &&
-          Number(entry.system.value || 0) >= count);
+        .filter(entry => entry.system?.hd?.denomination === denomination &&
+          Number(entry.system.hd?.value || 0) >= count);
       const candidates = classData
-        .map(entry => actor.items.get(entry.id))
-        .filter(item => item?.type === "class" && item.system.hd?.denomination === denomination);
+        .filter(entry => entry.type === "class" &&
+          entry.system?.hd?.denomination === denomination);
       if (candidates.length !== 1) throw new Error(`Expected one class with ${count} available ${denomination} Hit Dice on ${actor.name}, found ${candidates.length}`);
       cls = candidates[0];
     }
