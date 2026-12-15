@@ -1027,9 +1027,13 @@
       updates["system.attributes.death.failure"] = failures;
       if (failures >= 3) outcome = "death";
     }
+    const details = { subject: actor, updates, outcome };
+    if (Hooks.call("dnd5e.rollDeathSave", [roll], details) === false ||
+        Hooks.call("dnd5e.rollDeathSaveV2", [roll], details) === false) return { actor, roll };
+    const deltas = buildActorDeltas(actor, updates);
     const messageData = {
       speaker: ChatMessage.getSpeaker({ actor }), flavor: "Death Saving Throw", type: "save",
-      system: { type: "death" },
+      system: { type: "death", deltas, outcome },
       flags: { [MODULE_ID]: { ddbRollId: event.data.rollId, source: "ddb-websocket",
         characterId: event.entityId || event.data.context?.entityId || null } }
     };
@@ -1037,12 +1041,7 @@
       messageData.whisper = ChatMessage.getWhisperRecipients("GM").map(user => user.id);
     }
     const message = await CONFIG.Dice.D20Roll.toMessage([roll], messageData, { create: true });
-    const details = { subject: actor, updates, outcome };
-    if (Hooks.call("dnd5e.rollDeathSave", [roll], details) === false ||
-        Hooks.call("dnd5e.rollDeathSaveV2", [roll], details) === false) return { message, actor };
-    const deltas = buildActorDeltas(actor, updates);
     if (Object.keys(updates).length) await actor.update(updates);
-    await message.update({ "system.deltas": deltas, "system.outcome": outcome });
     Hooks.callAll("dnd5e.postRollDeathSave", [roll], { message, subject: actor });
     return { message, actor, roll };
   }
@@ -1075,7 +1074,7 @@
     if (cls) updates.class["system.hd.spent"] = Number(cls.system.hd.spent || 0) + count;
     else updates.actor["system.attributes.hd.spent"] = Number(actor.system.attributes.hd.spent || 0) + count;
     const hp = actor.system.attributes.hp;
-    const calculated = actor.calculateDamage([{ type: "healing", value: Number(roll.total) }], { invertHealing: false });
+    const calculated = actor.calculateDamage([{ type: "healing", value: Number(roll.total) }], { only: "healing", invertHealing: false });
     const max = Number(hp.effectiveMax ?? hp.max);
     const healed = Math.min(Math.max(0, max - Number(hp.value || 0)), calculated ? calculated.amount : Number(roll.total));
     updates.actor["system.attributes.hp.value"] = Number(hp.value || 0) + healed;
