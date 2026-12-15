@@ -404,7 +404,7 @@
     const targets = usageMessage?.system?.targets || [];
     const target = targets.length === 1 ? targets[0].ac : undefined;
     const ability = activity?.attack?.ability && activity.attack.ability !== "none"
-      ? activity.attack.ability : activity?._getAbilityOptions?.()[0]?.value || "spell";
+      ? activity.attack.ability : activity?._getAbilityOptions?.()[0]?.value || actor.spellcastingAbility || "int";
     const item = activity?.item || null;
     const last = item?.getFlag("dnd5e", `last.${activity.id}`) || {};
     const attackModes = item?.system.attackModes || [];
@@ -756,9 +756,13 @@
     );
     const pool = exact.length ? exact : matching;
     const feature = pool.filter(({ item, activity }) => item.type === "feat" && activity.type === "damage");
-    const selected = feature.length === 1 ? feature[0] : pool.length === 1 ? pool[0] : null;
+    const upcast = /\\(lvl\\s*\\d+\\)/i.test(action)
+      ? feature.filter(({ activity }) => !/fiends or undead/i.test(String(activity.name || "")))
+      : [];
+    const selected = upcast.length === 1 ? upcast[0]
+      : feature.length === 1 ? feature[0] : pool.length === 1 ? pool[0] : null;
     if (!selected) throw new Error(`Found ${pool.length} equally valid damage activities for "${action}" on ${actor.name}`);
-    return { actor: selected.item.parent, item: selected.item, activity: selected.activity, standalone: false };
+    return { actor, item: selected.item, activity: selected.activity, standalone: false };
   }
 
   function findHealingSource(event) {
@@ -1043,7 +1047,8 @@
     let cls = null;
     if (actor.system.isNPC) {
       const hd = actor.system.attributes?.hd;
-      if (`d${hd?.denomination}` !== denomination || Number(hd?.value || 0) < count) {
+      if (`d${hd?.denomination}` !== denomination ||
+          Math.max(0, Number(hd?.value || 0) - Number(hd?.spent || 0)) < count) {
         throw new Error(`Not enough available ${denomination} Hit Dice on ${actor.name}`);
       }
     } else {
