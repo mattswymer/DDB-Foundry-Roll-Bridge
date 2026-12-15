@@ -1063,9 +1063,15 @@
         throw new Error(`Not enough available ${denomination} Hit Dice on ${actor.name}`);
       }
     } else {
-      const candidates = actor.items.filter(item => item.type === "class" &&
-        item.system.hd?.denomination === denomination &&
-        Math.max(0, Number(item.system.hd.value || 0) - Number(item.system.hd.spent || 0)) >= count);
+      // In dnd5e 6.x, actor.system.attributes.hd.classes contains the
+      // calculated class data. Its hd.value is already the remaining count;
+      // the embedded class item's system.hd only stores denomination/spent.
+      const classData = Array.from(actor.system.attributes?.hd?.classes || [])
+        .filter(entry => entry.system?.hd?.denomination === denomination &&
+          Number(entry.system.hd.value || 0) >= count);
+      const candidates = classData
+        .map(entry => actor.items.get(entry.id))
+        .filter(item => item?.type === "class" && item.system.hd?.denomination === denomination);
       if (candidates.length !== 1) throw new Error(`Expected one class with ${count} available ${denomination} Hit Dice on ${actor.name}, found ${candidates.length}`);
       cls = candidates[0];
     }
