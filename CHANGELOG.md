@@ -16,7 +16,7 @@ All notable changes to DDB Direct Roll Bridge are documented here.
 - Correctly display successful and failed associated saves using Foundry's native outcome markers.
 - Match incoming damage rolls to the correct activity when an item has multiple damage activities.
 - Support legacy spell damage stored on Save or Attack activities, including upcast Thunderwave and Shatter rolls and Scorching Ray.
-- Break combat initiative ties using the actor's Dexterity score as hundredths while preserving the original D&D Beyond roll total in chat.
+- Break combat initiative ties using Dexterity as hundredths while preserving the original D&D Beyond roll total in chat.
 - Add regression tests for save association, outcome markers, activity selection, legacy spell damage, and initiative ties.
 
 ## [1.1.2] - 2026-11-17
@@ -26,11 +26,10 @@ All notable changes to DDB Direct Roll Bridge are documented here.
 - Apply the fix in the shared Foundry receiver so it works with the direct Cloud Relay connection without requiring a browser extension.
 - Verify the extension-free custom-roll path live: custom rolls are received as native Foundry rolls and each is posted only once.
 
-
 ## [1.1.1] - 2026-11-16
 
-- Prevent receiver startup from crashing when Foundry has not initialized `game.modules` while module scripts are evaluated.
-- Live validation on 2026-11-16 confirmed all supported roll types, advantage, and disadvantage create the expected Foundry chat output.
+- Prevent receiver startup from crashing when Foundry has not initialized game.modules while module scripts are evaluated.
+- Live validation confirmed supported roll types, advantage, and disadvantage create the expected Foundry chat output.
 
 ## [1.1.0] - 2026-11-15
 
@@ -52,7 +51,6 @@ All notable changes to DDB Direct Roll Bridge are documented here.
 
 - Add optional D&D Beyond Cloud Relay integration with campaign profile management.
 
-
 ## [1.0.7] - 2026-11-12
 
 - Coordinate each completed WebSocket roll with both D&D Beyond popup and chat-log DOM surfaces, preserving FIFO matching for rapid repeated rolls.
@@ -68,7 +66,7 @@ All notable changes to DDB Direct Roll Bridge are documented here.
 
 ## [1.0.5] - 2026-11-09
 
-- Match D&D Beyond healing spell names to imported Foundry items with a trailing `(Legacy)` suffix.
+- Match D&D Beyond healing spell names to imported Foundry items with a trailing (Legacy) suffix.
 - Fix native check, save, and initiative success logging when those roll types do not return an item.
 - Include roll type, action, and stack trace in native roll failure diagnostics.
 
@@ -79,28 +77,24 @@ All notable changes to DDB Direct Roll Bridge are documented here.
 
 ## [1.0.3] - 2026-11-09
 
-- Relay completed outgoing D&D Beyond WebSocket roll events after the native send succeeds, because the client does not receive an echo of these fulfilled events.
-- Continue ignoring deferred rolls and deduplicating fulfilled events by roll ID.
-
-## [1.0.3] - 2026-11-09
-
 - Reconstruct D&D Beyond attack, ability-check, saving-throw, initiative, and damage rolls as native D&D5e chat messages.
-- Update a matching combatant's initiative when an initiative roll can be mapped unambiguously.
-- Preserve the selected attack targets on native damage cards so D&D5e's Apply Damage workflow can be used.
+- Update a matching combatant's initiative when a roll can be mapped unambiguously.
+- Preserve selected attack targets on native damage cards so D&D5e's Apply Damage workflow can be used.
+- Relay completed outgoing D&D Beyond WebSocket roll events after the native send succeeds, because the client does not receive an echo of these fulfilled events.
 - Relay only server-confirmed incoming WebSocket rolls; outgoing frames remain diagnostic.
-- Bound the retained WebSocket socket list.
+- Ignore deferred rolls, deduplicate fulfilled events by roll ID, and bound the retained WebSocket socket list.
 
 ## [1.0.2] - 2026-11-09
 
-- Added D&D Beyond WebSocket roll capture and GM-side routing.
-- Reconstructed attack rolls using D&D Beyond's actual die results and modifiers, including target hit/miss evaluation.
+- Add D&D Beyond WebSocket roll capture and GM-side routing.
+- Reconstruct attack rolls using D&D Beyond's actual die results and modifiers, including target hit/miss evaluation.
 
 ## [1.0.1] - 2026-10-20
 
-- Added Foundry release packaging and a downloadable module ZIP.
-- Added package-page metadata links for the project website, documentation, issues, and changelog.
+- Add Foundry release packaging and a downloadable module ZIP.
+- Add package-page metadata links for the project website, documentation, issues, and changelog.
 
 ## [1.0.0]
 
-- Consolidated the read-only D&D Beyond-to-Foundry roll bridge.
-- Added cross-tab routing, duplicate handling, startup queuing, extension diagnostics, and Foundry-styled chat cards.
+- Consolidate the read-only D&D Beyond-to-Foundry roll bridge.
+- Add cross-tab routing, duplicate handling, startup queuing, extension diagnostics, and Foundry-styled chat cards.
