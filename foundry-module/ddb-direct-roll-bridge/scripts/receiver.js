@@ -297,8 +297,7 @@
 
   function getDiceSignature(sets) {
     if (!Array.isArray(sets) || !sets.length) return null;
-    const dice = [];
-    for (const set of sets) {
+    const dice = [];    for (const set of sets) {
       const count = Number(set.count || set.dice?.length || 0);
       const faces = Number(String(set.dieType || "").replace(/^d/i, ""));
       if (!Number.isInteger(count) || count < 1 || !Number.isInteger(faces) || faces < 2) return null;
@@ -318,12 +317,10 @@
     return dice.length ? dice.join("+") : null;
   }
 
-  function activityMatchesDamageRolls(activity, sources) {
-    const parts = activity.damage?.parts || [];
-    if (!parts.length || !Array.isArray(sources) || sources.length !== parts.length) return false;
-
-    const eventSets = sources.map(source => source?.diceNotation?.set);
-    const eventSignatures = eventSets.map(sets => {
+  function getEventDamageSignatures(sources) {
+    if (!Array.isArray(sources) || !sources.length) return null;
+    return sources.map(source => {
+      const sets = source?.diceNotation?.set;
       if (!Array.isArray(sets) || sets.length !== 1) return null;
       const set = sets[0];
       const count = Number(set.count || set.dice?.length || 0);
@@ -331,27 +328,47 @@
       if (!Number.isInteger(count) || count < 1 || !Number.isInteger(faces) || faces < 2) return null;
       return { count, faces };
     });
-    const activitySignatures = parts.map(part => {
+  }
+
+  function getActivityDamageSignatures(activity) {
+    return (activity.damage?.parts || []).map((part, index) => {
       const signature = getDamagePartSignature(part);
       const match = String(signature || "").match(/^(\d+)d(\d+)$/i);
-      return match ? { count: Number(match[1]), faces: Number(match[2]) } : null;
-    });
+      return match ? { index, count: Number(match[1]), faces: Number(match[2]) } : null;
+    }).filter(Boolean);
+  }
 
-    if (eventSignatures.some(signature => !signature) || activitySignatures.some(signature => !signature)) return false;
+  function matchActivityDamageParts(activity, sources) {
+    const eventSignatures = getEventDamageSignatures(sources);
+    const activitySignatures = getActivityDamageSignatures(activity);
+    if (!eventSignatures || eventSignatures.some(signature => !signature) ||
+        !activitySignatures.length || eventSignatures.length > activitySignatures.length) return null;
 
-    // D&D Beyond reports the full upcast dice count, while legacy Foundry
-    // activities retain the spell's base dice count. Match die size and
-    // require at least the configured number of dice.
-    const unmatched = [...eventSignatures];
-    for (const activitySignature of activitySignatures) {
-      const index = unmatched.findIndex(eventSignature =>
-        eventSignature.faces === activitySignature.faces &&
-        eventSignature.count >= activitySignature.count
-      );
-      if (index < 0) return false;
-      unmatched.splice(index, 1);
+    // A D&D Beyond damage event may report only one component of a
+    // multi-part activity (e.g. the weapon's base damage separately from
+    // its bonus damage). Flat-only activity parts have no dice signature
+    // and are intentionally excluded from matching.
+    const assignments = [];
+    const used = new Set();
+    function assign(sourceIndex) {
+      if (sourceIndex === eventSignatures.length) return true;
+      const eventSignature = eventSignatures[sourceIndex];
+      for (const activitySignature of activitySignatures) {
+        if (used.has(activitySignature.index) ||
+            activitySignature.faces !== eventSignature.faces ||
+            eventSignature.count < activitySignature.count) continue;
+        used.add(activitySignature.index);
+        assignments[sourceIndex] = activitySignature.index;
+        if (assign(sourceIndex + 1)) return true;
+        used.delete(activitySignature.index);
+      }
+      return false;
     }
-    return unmatched.length === 0;
+    return assign(0) ? assignments : null;
+  }
+
+  function activityMatchesDamageRolls(activity, sources) {
+    return matchActivityDamageParts(activity, sources) !== null;
   }
 
   function findAttackSource(event) {
@@ -597,8 +614,7 @@
       return part;
     });
     const constant = Number(notation.constant ?? result.constant ?? 0);
-    if (!Number.isFinite(constant)) throw new Error("Invalid D&D Beyond roll modifier");
-    if (constant !== 0) parts.push(String(constant));
+    if (!Number.isFinite(constant)) throw new Error("Invalid D&D Beyond roll modifier");    if (constant !== 0) parts.push(String(constant));
     const formula = parts.join(" + ").replace(/\+ -/g, "-");
     const rollOptions = {
       ability,
@@ -887,8 +903,15 @@
     const sources = event.data.rolls || [];
     if (!sources.length) throw new Error("D&D Beyond damage event contains no rolls");
     const damageParts = activity?.damage?.parts || [];
+    const matchedPartIndexes = activity
+      ? matchActivityDamageParts(activity, sources)
+      : null;
+    if (!standalone && !matchedPartIndexes) {
+      throw new Error(`Damage rolls no longer match the selected activity on ${item?.name || actor.name}`);
+    }
     const rolls = sources.map((source, index) => {
-      const part = damageParts[Math.min(index, damageParts.length - 1)] || { types: [damageType] };
+      const partIndex = matchedPartIndexes?.[index];
+      const part = Number.isInteger(partIndex) ? damageParts[partIndex] : { types: [damageType] };
       return buildNativeDamageRoll(event, actor, part, source, damageType);
     });
     const system = usageMessage ? { ...(usageMessage.system?.toObject?.() || usageMessage.system || {}), origin: usageMessage.id } : {};
@@ -897,8 +920,7 @@
       flavor: `${item?.name || event.data.action} - Damage Roll`,
       type: "damage",
       system,
-      flags: {
-        [MODULE_ID]: {
+      flags: {        [MODULE_ID]: {
           ddbRollId: event.data.rollId,
           source: "ddb-websocket",
           characterId: event.entityId || event.data.context?.entityId || null
@@ -1197,8 +1219,7 @@
         }
       });
       remember(roll.id);
-      emitExtensionEvent("DDB_DIRECT_ROLL_BRIDGE_ACK", { ok: true, id: roll.id, messageId: message?.id || null, at: Date.now() });
-    } finally {
+      emitExtensionEvent("DDB_DIRECT_ROLL_BRIDGE_ACK", { ok: true, id: roll.id, messageId: message?.id || null, at: Date.now() });    } finally {
       processing.delete(roll.id);
     }
   }
