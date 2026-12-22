@@ -318,12 +318,10 @@
     return dice.length ? dice.join("+") : null;
   }
 
-  function activityMatchesDamageRolls(activity, sources) {
-    const parts = activity.damage?.parts || [];
-    if (!parts.length || !Array.isArray(sources) || sources.length !== parts.length) return false;
-
-    const eventSets = sources.map(source => source?.diceNotation?.set);
-    const eventSignatures = eventSets.map(sets => {
+  function getEventDamageSignatures(sources) {
+    if (!Array.isArray(sources) || !sources.length) return null;
+    return sources.map(source => {
+      const sets = source?.diceNotation?.set;
       if (!Array.isArray(sets) || sets.length !== 1) return null;
       const set = sets[0];
       const count = Number(set.count || set.dice?.length || 0);
@@ -331,27 +329,45 @@
       if (!Number.isInteger(count) || count < 1 || !Number.isInteger(faces) || faces < 2) return null;
       return { count, faces };
     });
-    const activitySignatures = parts.map(part => {
+  }
+
+  function getActivityDamageSignatures(activity) {
+    return (activity.damage?.parts || []).map((part, index) => {
       const signature = getDamagePartSignature(part);
       const match = String(signature || "").match(/^(\d+)d(\d+)$/i);
-      return match ? { count: Number(match[1]), faces: Number(match[2]) } : null;
-    });
+      return match ? { index, count: Number(match[1]), faces: Number(match[2]) } : null;
+    }).filter(Boolean);
+  }
 
-    if (eventSignatures.some(signature => !signature) || activitySignatures.some(signature => !signature)) return false;
+  function matchActivityDamageParts(activity, sources) {
+    const eventSignatures = getEventDamageSignatures(sources);
+    const activitySignatures = getActivityDamageSignatures(activity);
+    if (!eventSignatures || eventSignatures.some(signature => !signature) ||
+        !activitySignatures.length || eventSignatures.length > activitySignatures.length) return null;
 
-    // D&D Beyond reports the full upcast dice count, while legacy Foundry
-    // activities retain the spell's base dice count. Match die size and
-    // require at least the configured number of dice.
-    const unmatched = [...eventSignatures];
-    for (const activitySignature of activitySignatures) {
-      const index = unmatched.findIndex(eventSignature =>
-        eventSignature.faces === activitySignature.faces &&
-        eventSignature.count >= activitySignature.count
-      );
-      if (index < 0) return false;
-      unmatched.splice(index, 1);
+    // D&D Beyond can report only one component of a multi-part activity.
+    // Flat-only activity parts have no dice signature and are excluded.
+    const assignments = [];
+    const used = new Set();
+    function assign(sourceIndex) {
+      if (sourceIndex === eventSignatures.length) return true;
+      const eventSignature = eventSignatures[sourceIndex];
+      for (const activitySignature of activitySignatures) {
+        if (used.has(activitySignature.index) ||
+            activitySignature.faces !== eventSignature.faces ||
+            eventSignature.count < activitySignature.count) continue;
+        used.add(activitySignature.index);
+        assignments[sourceIndex] = activitySignature.index;
+        if (assign(sourceIndex + 1)) return true;
+        used.delete(activitySignature.index);
+      }
+      return false;
     }
-    return unmatched.length === 0;
+    return assign(0) ? assignments : null;
+  }
+
+  function activityMatchesDamageRolls(activity, sources) {
+    return matchActivityDamageParts(activity, sources) !== null;
   }
 
   function findAttackSource(event) {
@@ -887,8 +903,13 @@
     const sources = event.data.rolls || [];
     if (!sources.length) throw new Error("D&D Beyond damage event contains no rolls");
     const damageParts = activity?.damage?.parts || [];
+    const matchedPartIndexes = activity ? matchActivityDamageParts(activity, sources) : null;
+    if (!standalone && !matchedPartIndexes) {
+      throw new Error(`Damage rolls no longer match the selected activity on ${item?.name || actor.name}`);
+    }
     const rolls = sources.map((source, index) => {
-      const part = damageParts[Math.min(index, damageParts.length - 1)] || { types: [damageType] };
+      const partIndex = matchedPartIndexes?.[index];
+      const part = Number.isInteger(partIndex) ? damageParts[partIndex] : { types: [damageType] };
       return buildNativeDamageRoll(event, actor, part, source, damageType);
     });
     const system = usageMessage ? { ...(usageMessage.system?.toObject?.() || usageMessage.system || {}), origin: usageMessage.id } : {};
