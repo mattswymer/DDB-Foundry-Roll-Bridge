@@ -297,7 +297,8 @@
 
   function getDiceSignature(sets) {
     if (!Array.isArray(sets) || !sets.length) return null;
-    const dice = [];    for (const set of sets) {
+    const dice = [];
+    for (const set of sets) {
       const count = Number(set.count || set.dice?.length || 0);
       const faces = Number(String(set.dieType || "").replace(/^d/i, ""));
       if (!Number.isInteger(count) || count < 1 || !Number.isInteger(faces) || faces < 2) return null;
@@ -344,10 +345,8 @@
     if (!eventSignatures || eventSignatures.some(signature => !signature) ||
         !activitySignatures.length || eventSignatures.length > activitySignatures.length) return null;
 
-    // A D&D Beyond damage event may report only one component of a
-    // multi-part activity (e.g. the weapon's base damage separately from
-    // its bonus damage). Flat-only activity parts have no dice signature
-    // and are intentionally excluded from matching.
+    // D&D Beyond can report only one component of a multi-part activity.
+    // Flat-only activity parts have no dice signature and are excluded.
     const assignments = [];
     const used = new Set();
     function assign(sourceIndex) {
@@ -614,7 +613,8 @@
       return part;
     });
     const constant = Number(notation.constant ?? result.constant ?? 0);
-    if (!Number.isFinite(constant)) throw new Error("Invalid D&D Beyond roll modifier");    if (constant !== 0) parts.push(String(constant));
+    if (!Number.isFinite(constant)) throw new Error("Invalid D&D Beyond roll modifier");
+    if (constant !== 0) parts.push(String(constant));
     const formula = parts.join(" + ").replace(/\+ -/g, "-");
     const rollOptions = {
       ability,
@@ -903,9 +903,7 @@
     const sources = event.data.rolls || [];
     if (!sources.length) throw new Error("D&D Beyond damage event contains no rolls");
     const damageParts = activity?.damage?.parts || [];
-    const matchedPartIndexes = activity
-      ? matchActivityDamageParts(activity, sources)
-      : null;
+    const matchedPartIndexes = activity ? matchActivityDamageParts(activity, sources) : null;
     if (!standalone && !matchedPartIndexes) {
       throw new Error(`Damage rolls no longer match the selected activity on ${item?.name || actor.name}`);
     }
@@ -920,7 +918,8 @@
       flavor: `${item?.name || event.data.action} - Damage Roll`,
       type: "damage",
       system,
-      flags: {        [MODULE_ID]: {
+      flags: {
+        [MODULE_ID]: {
           ddbRollId: event.data.rollId,
           source: "ddb-websocket",
           characterId: event.entityId || event.data.context?.entityId || null
@@ -1219,7 +1218,8 @@
         }
       });
       remember(roll.id);
-      emitExtensionEvent("DDB_DIRECT_ROLL_BRIDGE_ACK", { ok: true, id: roll.id, messageId: message?.id || null, at: Date.now() });    } finally {
+      emitExtensionEvent("DDB_DIRECT_ROLL_BRIDGE_ACK", { ok: true, id: roll.id, messageId: message?.id || null, at: Date.now() });
+    } finally {
       processing.delete(roll.id);
     }
   }
